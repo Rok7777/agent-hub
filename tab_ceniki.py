@@ -1,6 +1,6 @@
 """
 Tab: Ceniki
-Tok: Naloži Alemar cenik (PDF) → razčlenjevalnik prebere (brez AI) → HoReCa cenik → naročila strank → dokumenta za Alemar
+Tok: Naloži Alemar cenik (PDF) → razčlenjevalnik prebere (brez AI) → naročila strank → dokumenta za Alemar; analiza cen → ponudbe
 """
 
 import streamlit as st
@@ -19,11 +19,11 @@ PREVODI_FILE   = str(_DATA_DIR / "prevodi_slovar.json")
 STAT_FILE      = str(_DATA_DIR / "narocila_statistika.json")
 STRANKE_FILE   = str(_DATA_DIR / "stranke.json")
 NAROCILA_FILE  = str(_DATA_DIR / "narocila.json")
+DOBAVNICE_FILE = str(_DATA_DIR / "dobavnice.json")
 PRENOVA_FILE   = str(_DATA_DIR / "prevodi_prenova_2026_12.json")
 KOPIJA_PRIPONA = ".pred_prenovo_2026_12"
 
 # ─── Konstante ────────────────────────────────────────────────────────────────
-NASI_CENIKI = ["HoReCa"]
 DOBAVITELJ  = "ALEMAR"
 SKLOPI      = ["Gojeno", "Divjaki", "Lokalna riba"]
 PODSKOPI    = ["Cele ribe", "Fileji"]
@@ -35,20 +35,6 @@ SKLOP_IKONA = {"Gojeno": "🐟", "Divjaki": "🌊", "Lokalna riba": "🏔️"}
 PODSKLOP_IKONA = {"Cele ribe": "🐠", "Fileji": "🔪"}
 
 # ─── Pomožne funkcije ─────────────────────────────────────────────────────────
-
-def _secret(key, default=""):
-    try:
-        return st.secrets[key]
-    except Exception:
-        pass
-    return os.environ.get(key, default)
-
-
-def _prazen_nas_cenik() -> dict:
-    return {
-        sklop: {podsklop: [] for podsklop in PODSKOPI}
-        for sklop in SKLOPI
-    }
 
 
 def _load_ceniki() -> list:
@@ -64,7 +50,7 @@ def _load_ceniki() -> list:
 
 
 def _prazen_dan(t: dict) -> bool:
-    return bool(t.get("dan")) and not t.get("ceniki_dob") and _prestej_artiklov(t).get("HoReCa", 0) == 0
+    return bool(t.get("dan")) and not t.get("ceniki_dob")
 
 
 def _save_ceniki(tedni: list):
@@ -242,7 +228,6 @@ def _nov_teden(datum_od: str, datum_do: str) -> dict:
         "datum_do":    datum_do,
         "ustvarjen":   datetime.now().isoformat()[:10],
         "ceniki_dob":  [],
-        "nasi_ceniki": {ime: _prazen_nas_cenik() for ime in NASI_CENIKI},
     }
 
 
@@ -271,62 +256,6 @@ def _parse_datum_input(d) -> str:
                 continue
     return str(d)
 
-
-def _sklop_label(sklop: str, poreklo: str) -> str:
-    if sklop == "Gojeno":
-        drzava = GOJENO_DRZAVE.get(poreklo.upper(), poreklo)
-        return f"Gojeno — {drzava}" if drzava else "Gojeno"
-    return sklop
-
-
-def _prestej_artiklov(teden: dict) -> dict:
-    n_dob = sum(len(c.get("artikli", [])) for c in teden.get("ceniki_dob", []))
-    nasi  = {}
-    for ime in NASI_CENIKI:
-        nc = teden.get("nasi_ceniki", {}).get(ime, {})
-        total = 0
-        for sklop_data in nc.values():
-            if isinstance(sklop_data, dict):
-                for arts in sklop_data.values():
-                    total += len(arts)
-            elif isinstance(sklop_data, list):
-                total += len(sklop_data)
-        nasi[ime] = total
-    return {"dobavitelji": n_dob, **nasi}
-
-
-def _migracija_stari_format(nas_cenik: dict) -> dict:
-    """Migrira star format {sklop: [artikli]} v nov {sklop: {podsklop: [artikli]}}."""
-    for sklop in SKLOPI:
-        if sklop in nas_cenik and isinstance(nas_cenik[sklop], list):
-            stari = nas_cenik[sklop]
-            nas_cenik[sklop] = {ps: [] for ps in PODSKOPI}
-            for art in stari:
-                ps = _dolocii_podsklop(art)
-                nas_cenik[sklop][ps].append(art)
-    return nas_cenik
-
-
-def _prerazporedi_podskope(nas_cenik: dict) -> dict:
-    """Prerazporedi VSE artikle v pravilne podskope glede na naziv — popravi napačne razvrstitve."""
-    for sklop in SKLOPI:
-        sklop_data = nas_cenik.get(sklop, {})
-        if isinstance(sklop_data, list):
-            continue
-        # Zberi vse artikle tega sklopa
-        vsi = []
-        for ps in PODSKOPI:
-            vsi.extend(sklop_data.get(ps, []))
-        # Počisti in razporedi na novo
-        for ps in PODSKOPI:
-            sklop_data[ps] = []
-        for art in vsi:
-            ps = _dolocii_podsklop(art)
-            art["podsklop"] = ps
-            sklop_data[ps].append(art)
-        nas_cenik[sklop] = sklop_data
-    return nas_cenik
-    return nas_cenik
 
 # ─── HTML izvoz ───────────────────────────────────────────────────────────────
 
@@ -1667,195 +1596,244 @@ def _veljavni_cenik(teden: dict, tedni: list):
     return None
 
 
-def _marze(teden: dict, tedni: list) -> dict:
-    """Marže po nazivu iz obstoječega HoReCa cenika tega dne, sicer iz zadnjega prejšnjega."""
-    for t in [teden] + _prejsnji(teden, tedni):
-        if _prestej_artiklov(t).get("HoReCa", 0) == 0:
-            continue
-        marze: dict = {}
-        for sklop_data in t["nasi_ceniki"]["HoReCa"].values():
-            for arts in (sklop_data.values() if isinstance(sklop_data, dict) else [sklop_data]):
-                for a in arts:
-                    if float(a.get("marza_pct") or 0) > 0:
-                        marze[_norm_naziv(a.get("naziv", ""))] = float(a["marza_pct"])
-        return marze
-    return {}
-
-
-def _sestavi_nas_cenik(teden: dict, tedni: list) -> dict:
-    """Prevzame VSE artikle s ceno iz najnovejšega Alemar cenika — brez združevanja. Marže se prenesejo."""
-    marze     = _marze(teden, tedni)
-    nas_cenik = _prazen_nas_cenik()
-    for cenik in _najnovejsi_ceniki(teden.get("ceniki_dob", [])):
-        for art in cenik.get("artikli", []):
-            cena  = float(art.get("cena", 0) or 0)
-            naziv = (art.get("naziv", "") or "").strip()
-            if cena <= 0 or not naziv:
-                continue
-            sklop    = art.get("sklop", "Divjaki")
-            podsklop = _dolocii_podsklop(art)
-            if sklop not in SKLOPI:
-                sklop = "Divjaki"
-            m = marze.get(_norm_naziv(naziv), 0.0)
-            nas_cenik[sklop][podsklop].append({
-                "sifra": art.get("sifra", ""),
-                "naziv": naziv, "naziv_slo": (art.get("naziv_slo", "") or "").strip() or naziv,
-                "latinski_naziv": art.get("latinski_naziv", ""),
-                "cena": cena, "enota": art.get("enota", "kg"),
-                "poreklo": art.get("poreklo", ""),
-                "sklop": sklop, "podsklop": podsklop,
-                "cena_prodajna": round(cena * (1 + m / 100), 2) if m else 0.0,
-                "marza_pct": m, "dobavitelj": cenik.get("dobavitelj", ""),
-            })
-    return nas_cenik
-
 # ─── Analiza cen ─────────────────────────────────────────────────────────────
 
-def _zberi_zgodovino_cen(tedni: list, trenutni_idx: int, n_tednov: int = 4) -> dict:
-    pretekli_idx  = list(range(max(0, trenutni_idx - n_tednov), trenutni_idx))
-    pretekle_cene: dict = {}
-    for t_idx in pretekli_idx:
-        for cenik in tedni[t_idx].get("ceniki_dob", []):
-            for art in cenik.get("artikli", []):
-                lat  = (art.get("latinski_naziv") or art.get("naziv","")).lower().strip()
-                cena = float(art.get("cena", 0) or 0)
-                if not lat or cena <= 0:
-                    continue
-                if lat not in pretekle_cene:
-                    pretekle_cene[lat] = {}
-                if t_idx not in pretekle_cene[lat] or cena < pretekle_cene[lat][t_idx]:
-                    pretekle_cene[lat][t_idx] = cena
-    trenutne: dict = {}
-    for cenik in tedni[trenutni_idx].get("ceniki_dob", []):
-        for art in cenik.get("artikli", []):
-            lat  = (art.get("latinski_naziv") or art.get("naziv","")).lower().strip()
-            cena = float(art.get("cena", 0) or 0)
-            if not lat or cena <= 0:
+# Sorodne vrste za alternativo, kadar iste vrste po ugodni ceni ni
+_SORODNE = {
+    "BRANCIN": ["ORADA", "GRBA"], "ORADA": ["BRANCIN", "PAGAR"], "GRBA": ["BRANCIN", "ORADA"],
+    "PAGAR": ["ZOBATEC", "ORADA"], "ZOBATEC": ["PAGAR", "ORADA"], "ROMB": ["KOVAČ", "MORSKI LIST"],
+    "KOVAČ": ["ROMB", "MORSKA SPAKA"], "MORSKI LIST": ["MORSKA PLOŠČA", "ROMB"], "MORSKA PLOŠČA": ["MORSKI LIST", "HALIBUT"],
+    "HALIBUT": ["GRENLANDSKA PLOŠČA", "MORSKA PLOŠČA"], "GOF": ["TUN", "MEČARICA"], "TUN": ["MEČARICA", "GOF"],
+    "MEČARICA": ["TUN", "GOF"], "LOSOS": ["LOSOSOVA POSTRV"], "LOSOSOVA POSTRV": ["LOSOS", "POSTRV"], "POSTRV": ["LOSOSOVA POSTRV"],
+    "POLENOVKA": ["ALJAŠKI POLAK", "VAHNJA", "OSLIČ"], "OSLIČ": ["POLENOVKA", "VAHNJA"], "VAHNJA": ["POLENOVKA", "OSLIČ"],
+    "ALJAŠKI POLAK": ["OSLIČ", "VAHNJA"], "LIGNJI": ["TOTANI", "SIPA"], "TOTANI": ["LIGNJI"], "SIPA": ["LIGNJI"],
+    "HOBOTNICA": ["MUŠKATNA HOBOTNICA"], "MUŠKATNA HOBOTNICA": ["HOBOTNIČKE", "HOBOTNICA"], "KOČICE": ["VENERICE"], "VENERICE": ["KOČICE"],
+    "JAKOBOVA POKROVAČA": ["MALA POKROVAČA"], "MALA POKROVAČA": ["JAKOBOVA POKROVAČA"], "ŠKAMPI": ["KOZICE"], "JASTOG": ["RAROG"], "RAROG": ["JASTOG"],
+}
+_OBLIKE = ["file", "filon", "meso", "repki", "repi", "lovke", "obročki", "trakovi", "trupi", "pollupina", "rezine", "klešče", "ikre",
+           "odrezki", "lička", "jetra", "saku", "carpaccio", "tartar", "medaljoni", "namaz", "savor", "omaki", "črnilu", "panir",
+           "marinir", "soljen", "dimljen", "kuhan", "polnjen", "kozarc", "kozarec", "štokfiš", "vicentinsko",
+           # Čiščenost in primernost za surovo uživanje morata biti enaki
+           "neočišč", "očišč", "uživanje", "super frozen"]
+
+
+def _alemar_ceniki(tedni: list) -> list:
+    """Vsi Alemar ceniki po datumu, najnovejši najprej; za isti datum obvelja zadnji uvoz."""
+    po_datumu: dict = {}
+    for t in tedni:
+        for c in t.get("ceniki_dob", []):
+            if DOBAVITELJ not in (c.get("dobavitelj", "") or "").upper():
                 continue
-            if lat not in trenutne or cena < trenutne[lat]["cena"]:
-                trenutne[lat] = {
-                    "cena": cena, "naziv": art.get("naziv_slo") or art.get("naziv", lat.title()),
-                    "dobavitelj": cenik.get("dobavitelj",""),
-                    "sklop": art.get("sklop","Divjaki"),
-                    "podsklop": art.get("podsklop","Cele ribe"),
-                    "poreklo": art.get("poreklo",""),
-                    "enota": art.get("enota") or "kg",
-                }
-    rezultat = {}
-    for lat, curr in trenutne.items():
-        hist = [pretekle_cene.get(lat,{}).get(t_idx, None) for t_idx in pretekli_idx]
-        rezultat[lat] = {**curr, "hist": hist}
+            d = c.get("datum") or c.get("uvozeno", "")[:10]
+            if d and (d not in po_datumu or c.get("uvozeno", "") >= po_datumu[d].get("uvozeno", "")):
+                po_datumu[d] = c
+    return [{**po_datumu[d], "datum": d} for d in sorted(po_datumu, reverse=True)]
+
+
+def _primerjaj_cenika(zdaj: dict, prej: dict) -> list:
+    """Sprememba cene za vsak artikel. Ujemanje po šifri, za starejše uvoze po nazivu."""
+    po_sifri, po_nazivu = {}, {}
+    for a in prej.get("artikli", []):
+        if a.get("sifra"):
+            po_sifri[a["sifra"]] = a
+        po_nazivu.setdefault(_norm_naziv(a.get("naziv", "")), []).append(a)
+    rezultat = []
+    for a in zdaj.get("artikli", []):
+        cena = float(a.get("cena") or 0)
+        if cena <= 0:
+            continue
+        star = po_sifri.get(a.get("sifra") or "")
+        if star is None:
+            # Enak naziv z več cenami ni zanesljiv; star zapis z drugo šifro je drug artikel
+            isti = [x for x in po_nazivu.get(_norm_naziv(a.get("naziv", "")), []) if not (x.get("sifra") and a.get("sifra"))]
+            star = isti[0] if len(isti) == 1 else None
+        cena_prej = float(star.get("cena") or 0) if star else 0
+        rezultat.append({**a, "naziv_slo": a.get("naziv_slo") or a.get("naziv", ""), "cena": cena,
+                         "cena_prej": cena_prej or None,
+                         "sprememba": round((cena / cena_prej - 1) * 100, 1) if cena_prej else None})
     return rezultat
 
 
-def _izracunaj_trend(cena: float, hist: list) -> dict:
-    cena_1t = next((c for c in reversed(hist) if c is not None), None)
-    znane   = [c for c in hist if c is not None]
-    avg_4t  = round(sum(znane)/len(znane), 4) if znane else None
-    return {
-        "trend_1t":  round((cena/cena_1t  - 1)*100, 1) if cena_1t  and cena_1t  > 0 else None,
-        "trend_avg": round((cena/avg_4t   - 1)*100, 1) if avg_4t   and avg_4t   > 0 else None,
-        "avg_4t": avg_4t, "cena_1t": cena_1t,
-    }
+def _vrsta(a: dict) -> str:
+    import re
+    v = re.split(r"[,(»]| divji| po | Bradav", a["naziv_slo"])[0].strip()
+    return v if v.isupper() else ""
 
 
-def _trend_ikona(pct) -> str:
-    if pct is None: return "—"
-    if pct <= -10:  return f"🟢🟢 {pct:+.1f}%"
-    if pct <    0:  return f"🟢 {pct:+.1f}%"
-    if pct ==   0:  return f"⬜ {pct:+.1f}%"
-    if pct <=   5:  return f"🔴 {pct:+.1f}%"
-    return f"🔴🔴 {pct:+.1f}%"
+def _oblika(a: dict) -> frozenset:
+    n = a["naziv_slo"].lower()
+    return frozenset(o for o in _OBLIKE if o in n)
 
 
-def _render_analiza(tedni: list, trenutni_idx: int, teden_id: str):
-    N = 4
-    if len(tedni) < 2:
-        st.info("Za analizo cen potrebuješ vsaj 2 cenika.")
+def _stanje(a: dict) -> str:
+    n = a["naziv_slo"].lower()
+    return "zamrznjeno" if "zamrz" in n else "odtaljeno" if "odtaljen" in n else "sveže"
+
+
+def _velikost(a: dict):
+    import re
+    m = re.search(_ALEMAR_VEL_RE, a.get("naziv", ""))
+    return (int(m[1]) + int(m[2])) / 2 if m else None
+
+
+def _teza_pakiranja(a: dict) -> str:
+    import re
+    m = re.search(r"\d+(?:,\d+)? ?(?:kg|g)\b", a["naziv_slo"])
+    return m[0].replace(" ", "") if m else ""
+
+
+def _alternative(a: dict, vsi: list, n: int = 6) -> list:
+    """Cenejši artikli iste vrste in oblike, nato sorodne vrste; pri enaki velikosti najbližja cena. Podraženi artikli niso ponujeni."""
+    import math
+    vrsta, oblika = _vrsta(a), _oblika(a)
+    if not vrsta:
+        return []
+    sorodne, vel, kandidati = _SORODNE.get(vrsta, []), _velikost(a), []
+    for b in vsi:
+        if _art_id(b) == _art_id(a) or b["cena"] >= a["cena"] or (b["sprememba"] or 0) > 0:
+            continue
+        vb = _vrsta(b)
+        if vb != vrsta and vb not in sorodne:
+            continue
+        if _oblika(b) != oblika or b.get("enota", "kg") != a.get("enota", "kg"):
+            continue
+        if a.get("enota", "kg") != "kg" and _teza_pakiranja(a) != _teza_pakiranja(b):
+            continue
+        v2 = _velikost(b)
+        razlika = abs(math.log(vel / v2)) if vel and v2 else (0 if vel == v2 else 0.7)
+        if razlika > 1.1:
+            continue
+        kandidati.append((0 if vb == vrsta else 1 + sorodne.index(vb), _stanje(b) != _stanje(a), round(razlika, 2), -b["cena"], _art_id(b), b))
+    return [k[-1] for k in sorted(kandidati, key=lambda k: k[:-1])[:n]]
+
+
+def _eur(x) -> str:
+    return f"{float(x):.2f}".replace(".", ",")
+
+
+def _besedilo_ponudbe(datum: str, padci: list, zamenjave: list) -> str:
+    vrste = [f"🐟 Ponudba {_fmt_datum(datum)}"]
+    if padci:
+        vrste += ["", "Ugodneje kot v prejšnjem ceniku:"]
+        vrste += [f"• {a['naziv_slo']} — {_eur(a['cena'])} €/{a.get('enota','kg')} (prej {_eur(a['cena_prej'])} €)" for a in padci]
+    if zamenjave:
+        vrste += ["", "Podražitve in naš predlog:"]
+        for a, b in zamenjave:
+            vrste.append(f"• {a['naziv_slo']} — zdaj {_eur(a['cena'])} €/{a.get('enota','kg')} (prej {_eur(a['cena_prej'])} €)")
+            if b:
+                vrste.append(f"   → namesto tega: {b['naziv_slo']} — {_eur(b['cena'])} €/{b.get('enota','kg')}")
+    vrste += ["", "Cene so brez DDV. Za naročilo nam odgovorite na to sporočilo.", "Oltre Con d.o.o."]
+    return "\n".join(vrste)
+
+
+def _wa_stevilka(tel: str) -> str:
+    import re
+    t = re.sub(r"[^\d+]", "", tel or "")
+    if t.startswith("+"):    t = t[1:]
+    elif t.startswith("00"): t = t[2:]
+    elif t.startswith("0"):  t = "386" + t[1:]
+    return t if t.isdigit() and 10 <= len(t) <= 15 else ""
+
+
+def _render_analiza(teden: dict, tedni: list):
+    import pandas as pd
+    from datetime import timedelta
+    from urllib.parse import quote
+    zdaj = _veljavni_cenik(teden, tedni)
+    if not zdaj:
+        st.info("Najprej naloži Alemar cenik.")
         return
-    zgodovina = _zberi_zgodovino_cen(tedni, trenutni_idx, N)
-    if not zgodovina:
-        st.info("V trenutnem tednu ni cenikov za analizo.")
+    datum   = zdaj.get("datum") or zdaj.get("uvozeno", "")[:10]
+    starejsi = [c for c in _alemar_ceniki(tedni) if c["datum"] < datum]
+    if not starejsi:
+        st.info(f"Za primerjavo potrebuješ še en starejši cenik (zdaj imaš samo {_fmt_datum(datum)}). "
+                "Starejšega dodaš prek »➕ Drug dan«.")
         return
-    pretekli_idx = list(range(max(0, trenutni_idx - N), trenutni_idx))
-    hist_labeli  = ["—"] * (N - len(pretekli_idx)) + [_fmt_datum(tedni[i].get("datum_od","")) for i in pretekli_idx]
+    # Privzeto pretekli teden: najnovejši cenik, star vsaj 5 dni; sicer zadnji prejšnji
+    try:
+        meja = (datetime.strptime(datum, "%Y-%m-%d") - timedelta(days=5)).strftime("%Y-%m-%d")
+    except ValueError:
+        meja = datum
+    privzeti = next((i for i, c in enumerate(starejsi) if c["datum"] <= meja), 0)
 
-    col_f1, col_f2, col_f3 = st.columns([2, 2, 3])
-    with col_f1:
-        prag_push = st.number_input("Push lista prag %", value=-5.0, max_value=0.0, step=0.5,
-                                     format="%.1f", key=f"prag_{teden_id}")
-    with col_f2:
-        filter_sklop = st.selectbox("Sklop", ["Vsi"] + SKLOPI, key=f"fsk_{teden_id}")
-    with col_f3:
-        pokazi_samo_spr = st.checkbox("Samo artikli s spremembo", value=False, key=f"samo_spr_{teden_id}")
-    st.divider()
+    stranke, zg = _load_stranke(), _kaj_narocajo()
+    VSE = "Vse stranke (splošna ponudba)"
+    c1, c2, c3 = st.columns([3, 2, 1.2])
+    komu = c1.selectbox("Ponudba za", [VSE] + sorted({s["naziv"] for s in stranke} | set(zg), key=str.lower), key="an_komu")
+    i_prej = c2.selectbox("Primerjaj s cenikom", range(len(starejsi)), index=privzeti, key=f"an_prej_{datum}",
+                          format_func=lambda i: _fmt_datum(starejsi[i]["datum"]))
+    prag = c3.number_input("Od spremembe %", min_value=0.0, value=3.0, step=1.0, format="%g", key="an_prag")
 
-    def _sort_key(item):
-        lat, d = item
-        tr = _izracunaj_trend(d["cena"], d["hist"])
-        return (SKLOPI.index(d["sklop"]) if d["sklop"] in SKLOPI else 99,
-                tr["trend_avg"] if tr["trend_avg"] is not None else 999)
+    vsi     = _primerjaj_cenika(zdaj, starejsi[i_prej])
+    znani   = [a for a in vsi if a["sprememba"] is not None]
+    narocal = zg.get(komu, {}) if komu != VSE else {}
+    vrste_kupca = {_vrsta(a) for a in vsi if _art_id(a) in narocal} - {""}
+    padci   = sorted([a for a in znani if a["sprememba"] < 0 and a["sprememba"] <= -prag],
+                     key=lambda a: (_art_id(a) not in narocal, _vrsta(a) not in vrste_kupca, a["sprememba"]))
+    drazji  = sorted([a for a in znani if a["sprememba"] > 0 and a["sprememba"] >= prag], key=lambda a: -a["sprememba"])
+    st.caption(f"Cenik {_fmt_datum(datum)} proti {_fmt_datum(starejsi[i_prej]['datum'])}: "
+               f"cenejših {len(padci)}, dražjih {len(drazji)}, novih {len(vsi) - len(znani)}.")
+    podpis = f"{komu}_{datum}_{i_prej}_{prag}"
 
-    sorted_items = sorted(zgodovina.items(), key=_sort_key)
-    tab_hist, tab_push = st.tabs(["📈 Gibanje cen", "📣 Push lista"])
+    # ── Podražitve in alternative ─────────────────────────────────────────
+    kupci: dict = {}
+    for s, arts in zg.items():
+        for aid in arts:
+            kupci.setdefault(aid, []).append(s)
+    zamenjave = []
+    zadevni = [a for a in drazji if _art_id(a) in (narocal if komu != VSE else kupci)]
+    st.markdown("#### 🔴 Podraženo, kar " + ("stranke naročajo" if komu == VSE else "stranka naroča"))
+    if not zadevni:
+        st.caption("Ni podražitev pri artiklih, kupljenih v zadnjih 180 dneh (naročila in uvožene dobavnice).")
+    for a in zadevni:
+        r = st.columns([0.4, 4, 4])
+        r[1].markdown(f"**{a['naziv_slo']}**  \n{_eur(a['cena_prej'])} → {_eur(a['cena'])} €/{a.get('enota','kg')}"
+                      f"  (+{str(a['sprememba']).replace('.', ',')} %)")
+        if komu == VSE:
+            r[1].caption("Naročajo: " + ", ".join(sorted(kupci[_art_id(a)])))
+        alt = _alternative(a, vsi)
+        izb = r[2].selectbox("Alternativa", range(-1, len(alt)), index=1 if alt else 0, key=f"an_alt_{_art_id(a)}_{podpis}",
+                             label_visibility="collapsed",
+                             format_func=lambda i, alt=alt: "brez alternative" if i < 0 else f"{alt[i]['naziv_slo']}  ·  {_eur(alt[i]['cena'])} €")
+        if r[0].checkbox("V ponudbo", value=komu != VSE, key=f"an_z_{_art_id(a)}_{podpis}", label_visibility="collapsed"):
+            zamenjave.append((a, alt[izb] if izb >= 0 else None))
 
-    with tab_hist:
-        col_w = [2.5, 1.5, 1.2] + [1.0]*N + [1.2, 1.2, 1.2]
-        cols_h = st.columns(col_w)
-        for i, h in enumerate(["Artikel","Dobavitelj","Sklop"] + hist_labeli + ["Trenutna €","Trend (1t)","Trend (avg 4t)"]):
-            cols_h[i].markdown(f"**{h}**")
-        st.markdown("---")
-        for lat, d in sorted_items:
-            if filter_sklop != "Vsi" and d["sklop"] != filter_sklop:
-                continue
-            tr = _izracunaj_trend(d["cena"], d["hist"])
-            if pokazi_samo_spr and tr["trend_1t"] is None and tr["trend_avg"] is None:
-                continue
-            cols_r = st.columns(col_w)
-            cols_r[0].markdown(f"**{d['naziv']}**")
-            cols_r[1].caption(d["dobavitelj"])
-            cols_r[2].caption(f"{d['sklop']} / {d.get('podsklop','')}")
-            hist_full = ([None]*(N - len(d["hist"]))) + d["hist"]
-            for i, hc in enumerate(hist_full):
-                cols_r[3+i].caption(f"{hc:.2f}" if hc is not None else "—")
-            cols_r[3+N].markdown(f"**{d['cena']:.2f} €**")
-            cols_r[3+N+1].caption(_trend_ikona(tr["trend_1t"]))
-            cols_r[3+N+2].caption(_trend_ikona(tr["trend_avg"]))
-        st.divider()
-        st.caption("🟢🟢 padec >10%  ·  🟢 padec  ·  🔴 rast  ·  🔴🔴 rast >5%")
+    # ── Pocenitve ─────────────────────────────────────────────────────────
+    st.markdown("#### 🟢 Cena je padla")
+    izbrani = []
+    if not padci:
+        st.caption("Ni pocenitev nad izbranim pragom.")
+    else:
+        df = pd.DataFrame([{
+            "V ponudbo": i < 10, "Artikel": a["naziv_slo"], "Prej €": a["cena_prej"], "Zdaj €": a["cena"],
+            "EM": a.get("enota", "kg"), "%": a["sprememba"],
+            "Kupuje": ("✓ kupuje" if _art_id(a) in narocal else "podobno" if _vrsta(a) in vrste_kupca else "") if komu != VSE else ", ".join(sorted(kupci.get(_art_id(a), []))),
+        } for i, a in enumerate(padci)])
+        ur = st.data_editor(df, hide_index=True, use_container_width=True, key=f"an_ed_{podpis}",
+                            disabled=[c for c in df.columns if c != "V ponudbo"], column_config={
+                                "V ponudbo": st.column_config.CheckboxColumn(width="small"),
+                                "Artikel": st.column_config.TextColumn(width="large"),
+                                "Prej €": st.column_config.NumberColumn(format="%.2f"),
+                                "Zdaj €": st.column_config.NumberColumn(format="%.2f"),
+                                "%": st.column_config.NumberColumn(format="%.1f")})
+        izbrani = [a for a, v in zip(padci, ur["V ponudbo"]) if v]
 
-    with tab_push:
-        teden_cur = next((t for t in tedni if t["id"] == teden_id), {})
-        push_artikli = []
-        for lat, d in sorted_items:
-            if filter_sklop != "Vsi" and d["sklop"] != filter_sklop:
-                continue
-            tr = _izracunaj_trend(d["cena"], d["hist"])
-            if tr["trend_avg"] is not None and tr["trend_avg"] <= prag_push:
-                push_artikli.append((d, tr))
-        if not push_artikli:
-            st.info(f"Ni artiklov z avg trendom ≤ {prag_push:.0f}%.")
-        else:
-            ph = st.columns([3, 1.5, 1.2, 1.2, 1.5, 1.5])
-            for col, h in zip(ph, ["Artikel","Dobavitelj","Trenutna €","Povp. 4t €","Trend (avg)","Trend (1t)"]):
-                col.markdown(f"**{h}**")
-            st.markdown("---")
-            for d, tr in push_artikli:
-                pc = st.columns([3, 1.5, 1.2, 1.2, 1.5, 1.5])
-                pc[0].markdown(f"**{d['naziv']}**  \n*{d.get('sklop','')}*")
-                pc[1].caption(d["dobavitelj"])
-                pc[2].markdown(f"**{d['cena']:.2f} €**")
-                pc[3].caption(f"{tr['avg_4t']:.2f} €" if tr["avg_4t"] else "—")
-                pc[4].markdown(_trend_ikona(tr["trend_avg"]))
-                pc[5].caption(_trend_ikona(tr["trend_1t"]))
-            st.divider()
-            lines = [
-                f"🐟 TEDNA AKCIJA — POCENI RIBE ({_oznaka_dneva(teden_cur)})", "",
-            ]
-            for d, tr in push_artikli:
-                lines.append(f"✅ {d['naziv']}  {d['cena']:.2f} €/{d.get('enota','kg')}  ({_trend_ikona(tr['trend_avg'])} vs povp. {tr['avg_4t']:.2f} €)  — {d['dobavitelj']}")
-            lines += ["", "Zaloge omejene. Za naročila nas kontaktirajte."]
-            st.text_area("Besedilo za WhatsApp / email", value="\n".join(lines), height=200, key=f"push_txt_{teden_id}")
+    # ── Besedilo ──────────────────────────────────────────────────────────
+    st.markdown("#### ✉️ Besedilo za pošiljanje")
+    if not izbrani and not zamenjave:
+        st.caption("Označi vsaj en artikel.")
+    else:
+        besedilo = _besedilo_ponudbe(datum, izbrani, zamenjave)
+        st.code(besedilo, language=None)
+        tel = _wa_stevilka(next((s.get("telefon", "") for s in stranke if s["naziv"] == komu), ""))
+        if tel:
+            st.link_button("Odpri v WhatsApp", f"https://wa.me/{tel}?text={quote(besedilo)}")
+
+    with st.expander("Vse spremembe cen"):
+        st.dataframe(pd.DataFrame([{
+            "Šifra": a.get("sifra", ""), "Artikel": a["naziv_slo"], "Prej €": a["cena_prej"], "Zdaj €": a["cena"],
+            "EM": a.get("enota", "kg"), "%": a["sprememba"]} for a in sorted(vsi, key=lambda a: (a["sprememba"] is None, a["sprememba"] or 0))]),
+            hide_index=True, use_container_width=True)
 
 # ─── Naročila strank ──────────────────────────────────────────────────────────
 # Naročila so v svoji datoteki in se berejo/pišejo ob vsaki spremembi, zato jih
@@ -2223,7 +2201,7 @@ def _render_vnos(kljuc: str, cenik: dict):
                 _save_stranke(_load_stranke() + [{"naziv": ns, "kraj": nk}])
                 st.rerun()
     if not stranke:
-        st.info("Baza strank je prazna. Dodaj stranko tukaj ali jih uvozi v razdelku »Stranke«.")
+        st.info("Baza strank je prazna. Dodaj stranko tukaj ali jih uvozi v razdelku »Stranke in dobavnice«.")
         return
 
     nS, nA, nK = (st.session_state.get(k, 0) for k in ("nar_nS", "nar_nA", "nar_nK"))
@@ -2355,6 +2333,361 @@ def _render_stranke():
                 st.rerun()
 
 
+# ─── Dobavnice strank ─────────────────────────────────────────────────────────
+# Iz dobavnic program izve, kaj stranka kupuje. Vsak artikel se poveže z najbližjim
+# artiklom iz Alemar cenika; potrjene povezave si zapomni za naslednje uvoze.
+
+_NI_PRI_ALEMARJU = "— ni pri Alemarju —"
+_VRSTE_SOPOMENKE = {"KORBEL": "GRBA", "RDEČI TUN": "TUN", "TUNA": "TUN", "LIGENJ": "LIGNJI", "TOTANO": "TOTANI",
+                    "SARDELA": "SARDELE", "ŠKAMP": "ŠKAMPI", "MOL": "MOLI", "KLAPAVICA": "KLAPAVICE", "OSTRIGA": "OSTRIGE",
+                    "PEDOČI": "KLAPAVICE", "LADINKA": "LADINKE", "TRSKA": "POLENOVKA", "BAKALA": "POLENOVKA"}
+_ENOTE_DOB = {"kg": "kg", "kos": "kos", "kom": "kos", "pak": "pak.", "pak.": "pak.", "kpl": "pak.", "zav": "pak."}
+_DRZAVE_SLO = ["hrvaška", "grčija", "španija", "italija", "sicilija", "jadran", "norveška", "škotska", "irska", "danska", "nizozemska",
+               "francija", "portugalska", "turčija", "maroko", "tunizija", "senegal", "argentina", "patagonija", "čile", "peru", "indija",
+               "vietnam", "kanada", "amerika", "evropa", "aljaska", "pacifik", "slovenija", "sredozemlje", "oman", "ekvador"]
+
+
+def _load_dobavnice() -> dict:
+    return {"dokumenti": [], "ujemanja": {}, **_beri_json(DOBAVNICE_FILE, {})}
+
+
+def _spremeni_dobavnice(sprememba):
+    with _NAROCILA_ZAKLEP:
+        d = _load_dobavnice()
+        sprememba(d)
+        _pisi_json(DOBAVNICE_FILE, d)
+
+
+def _velikost_naziva(naziv: str):
+    """(od, do) prve velikosti v nazivu; kg pretvori v g. 400-600g, 1-2 kg, 10/15, 1000g+."""
+    import re
+    n = re.sub(r"karton.*|\d+(?:,\d+)? ?× ?[\d,]+.*", "", naziv.lower())
+    n = re.sub(r"\d+\s*[-/]\s*\d+\s*cm", "", n)
+    m = re.search(r"(?<![\d,.])(\d{1,5}(?:,\d)?)\s*[-/]\s*(\d{1,5}(?:,\d)?)\s*(kg)?", n)
+    p = re.search(r"(?<![\d,.])(\d{3,5})\s*g?\s*\+", n)
+    if p and (not m or p.start() < m.start()):
+        return float(p[1]), float(p[1]) * 1.5
+    if m:
+        k = 1000 if m[3] else 1
+        a, b = float(m[1].replace(",", ".")) * k, float(m[2].replace(",", ".")) * k
+        return (min(a, b), max(a, b)) if b > 0 else None
+    return None
+
+
+def _vrsta_naziva(naziv: str, vrste: set) -> str:
+    """Najdaljša znana vrsta na začetku naziva."""
+    import re
+    n = " ".join(re.sub(r"[^A-ZČŠŽĆĐ ]", " ", naziv.upper()).split()) + " "
+    zadetki = [v for v in list(vrste) + list(_VRSTE_SOPOMENKE) if v and n.startswith(v + " ")]
+    if not zadetki:
+        return ""
+    v = max(zadetki, key=len)
+    return v if v in vrste else _VRSTE_SOPOMENKE.get(v, "")
+
+
+def _znacilnosti(naziv: str) -> dict:
+    import re
+    n = naziv.lower().replace("fileji", "file").replace("predkuhan", "kuhan").replace("repi", "repki").replace("vrat", "")
+    oblika = {o for o in _OBLIKE if o in n and o not in ("očišč", "neočišč", "kozarc", "repi")}
+    if "narezek" in n: oblika.add("rezine")
+    return {
+        "oblika": oblika, "stanje": "zamrznjeno" if "zamrz" in n else "odtaljeno" if "odtal" in n else "sveže",
+        "ociscen": "očišč" in n and "neočišč" not in n, "velikost": _velikost_naziva(naziv),
+        "drzava": {d for d in _DRZAVE_SLO if d in n},
+        "besede": {b for b in re.findall(r"[a-zčšžćđ0-9]{2,}", re.sub(r"karton.*", "", n)) if not b.isdigit()},
+    }
+
+
+def _ujemanja_artikla(naziv: str, artikli: list, n: int = 5) -> list:
+    """[(ocena 0–100, artikel)] — vrsta mora biti enaka, ostalo znižuje oceno."""
+    import math
+    vrste = {_vrsta(a) for a in artikli} - {""}
+    vrsta = _vrsta_naziva(naziv, vrste)
+    if not vrsta:
+        return []
+    z, rezultat = _znacilnosti(naziv), []
+    for a in artikli:
+        if _vrsta(a) != vrsta:
+            continue
+        k, ocena = _znacilnosti(a["naziv_slo"]), 100.0
+        manjka = z["oblika"] ^ k["oblika"]
+        # File iz sveže ribe režete sami: cela riba iste velikosti je pravi izvor
+        lasten_file = manjka == {"file"} and "file" in z["oblika"] and z["stanje"] == k["stanje"] == "sveže"
+        ocena -= 6 if lasten_file else 25 * min(len(manjka), 2)
+        # Pripravljena jed ali drobovina ni nadomestek za surovino
+        ocena -= 40 if manjka & {"omaki", "črnilu", "savor", "namaz", "vicentinsko", "jetra", "ikre", "lička", "polnjen"} else 0
+        if z["stanje"] != k["stanje"]:
+            ocena -= 12 if {z["stanje"], k["stanje"]} == {"zamrznjeno", "odtaljeno"} else 25
+        if vrsta in ("LIGNJI", "SIPA", "TOTANI") and z["ociscen"] != k["ociscen"]:
+            ocena -= 20
+        v1, v2 = z["velikost"], k["velikost"]
+        if v1 and v2:
+            ocena -= min(45, 30 * abs(math.log(max(v1[0] + v1[1], 1) / max(v2[0] + v2[1], 1))))
+        elif v1 or v2:
+            ocena -= 12
+        if z["drzava"] and k["drzava"]:
+            ocena -= 0 if z["drzava"] & k["drzava"] else 8
+        elif z["drzava"] or k["drzava"]:
+            ocena -= 3
+        skupne = len(z["besede"] & k["besede"]) / max(len(z["besede"]), 1)
+        ocena -= 10 * (1 - skupne)
+        rezultat.append((max(0, round(ocena)), a))
+    return sorted(rezultat, key=lambda r: (-r[0], r[1]["cena"], _art_id(r[1])))[:n]
+
+
+def _stevilo(s) -> float:
+    s = str(s).strip().replace(" ", "")
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return 0.0
+
+
+def _vrstica_dobavnice(vrstica: str):
+    """Iz vrstice besedila izlušči (naziv, količina, enota) ali None."""
+    import re
+    en = r"(kg|kos|kom|pak\.?|kpl|zav)"
+    st_dec, st_vse = r"(\d{1,3}(?:\.\d{3})*,\d{1,4}|\d+\.\d{2,4}|\d+,\d{1,4})", r"(\d+)"
+    # Celo število pred enoto je količina, razen če je del oznake (FAO 41 kos 6,00)
+    celo = rf"(?<![\d,./-])(?<!FAO )(?<!št\. ){st_vse}\s*{en}(?=\s+\d)"
+    for vz, kol, e in ((rf"(?<![\d,./-]){st_dec}\s*{en}(?![\w])", 1, 2), (celo, 1, 2), (rf"(?<![\w.]){en}\s+{st_dec}(?![\d%])", 2, 1),
+                       (rf"(?<![\d,./-]){st_vse}\s*{en}(?![\w])", 1, 2)):
+        zadetki = list(re.finditer(vz, vrstica, re.I))
+        # Količina stoji za nazivom; "pak. 1 kg" in "1-2 kg" sta del naziva
+        zadetki = [m for m in zadetki if m.start() > 5 and not re.search(r"(pak\.?|vak\.?)\s*$", vrstica[:m.start()], re.I)]
+        if zadetki:
+            m = zadetki[-1]
+            naziv = vrstica[:m.start()].strip()
+            naziv = re.sub(r"^\d{1,3}[.)]?\s+", "", naziv)
+            naziv = re.sub(r"^(?=\S*\d)[A-ZČŠŽ0-9-]{4,14}\s+(?=\S*[A-Za-zČŠŽčšž]{3})", "", naziv)
+            return naziv.strip(" ,;|"), _stevilo(m[kol]), _ENOTE_DOB.get(m[e].lower(), "kg")
+    return None
+
+
+def _preberi_dobavnico(vsebina: bytes, ime: str) -> dict:
+    """PDF, Excel ali CSV → {"datum", "vrstice": [{naziv, kolicina, enota, stranka?, datum?}], "besedilo"}"""
+    import re, io
+    r = {"datum": "", "vrstice": [], "besedilo": ""}
+    vzorec_dat = r"(\d{1,2})\.\s?(\d{1,2})\.\s?(20\d{2})"
+
+    def v_iso(m):
+        try:
+            return date(int(m[3]), int(m[2]), int(m[1])).isoformat()
+        except ValueError:
+            return ""
+
+    if ime.lower().endswith(".pdf"):
+        import pdfplumber
+        with pdfplumber.open(io.BytesIO(vsebina)) as pdf:
+            r["besedilo"] = "\n".join(p.extract_text() or "" for p in pdf.pages)
+        m = re.search(r"datum[^\d\n]{0,40}" + vzorec_dat, r["besedilo"], re.I) or re.search(vzorec_dat, r["besedilo"])
+        r["datum"] = v_iso(m) if m else ""
+        for vrstica in r["besedilo"].split("\n"):
+            v = _vrstica_dobavnice(vrstica)
+            if v and v[1] > 0 and len(v[0]) > 2 and not re.match(r"(skupaj|neto|bruto|znesek|osnova|ddv|za plačilo)", v[0], re.I):
+                r["vrstice"].append({"naziv": v[0], "kolicina": v[1], "enota": v[2]})
+        return r
+
+    import pandas as pd
+    if ime.lower().endswith(".csv"):
+        for enc in ("utf-8-sig", "cp1250"):
+            try:
+                surovo = pd.read_csv(io.BytesIO(vsebina), sep=None, engine="python", encoding=enc, dtype=str, header=None)
+                break
+            except UnicodeDecodeError:
+                continue
+        listi = [surovo]
+    else:
+        listi = list(pd.read_excel(io.BytesIO(vsebina), sheet_name=None, header=None).values())
+    for df in listi:
+        glava, st_ = None, {}
+        for i in range(min(25, len(df))):
+            celice = [str(c).strip().lower() for c in df.iloc[i]]
+
+            def najdi(*zac):
+                return next((j for z_ in zac for j, c in enumerate(celice) if c.startswith(z_)), None)
+            nz, kl = najdi("naziv art", "artikel", "naziv", "opis"), najdi("količ", "kolic", "kol.")
+            if nz is not None and kl is not None:
+                glava = i
+                st_ = {"naziv": nz, "kolicina": kl, "enota": najdi("me", "em", "enota"),
+                       "stranka": najdi("stranka", "kupec", "naziv stranke", "prejemnik"), "datum": najdi("datum")}
+                break
+        if glava is None:
+            continue
+        for _, v in df.iloc[glava + 1:].iterrows():
+            naziv, kol = str(v.iloc[st_["naziv"]]).strip(), v.iloc[st_["kolicina"]]
+            kol = _stevilo(kol) if isinstance(kol, str) else (0.0 if kol is None or kol != kol else float(kol))
+            if naziv.lower() in ("", "nan", "none") or kol <= 0 or naziv.lower().startswith("skupaj"):
+                continue
+            zapis = {"naziv": naziv, "kolicina": kol, "enota": "kg"}
+            if st_["enota"] is not None:
+                zapis["enota"] = _ENOTE_DOB.get(str(v.iloc[st_["enota"]]).strip().lower(), "kg")
+            if st_["stranka"] is not None and str(v.iloc[st_["stranka"]]) != "nan":
+                zapis["stranka"] = " ".join(str(v.iloc[st_["stranka"]]).split())
+            if st_["datum"] is not None:
+                d = v.iloc[st_["datum"]]
+                m = re.search(vzorec_dat, str(d))
+                zapis["datum"] = v_iso(m) if m else (d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else "")
+            r["vrstice"].append(zapis)
+    datumi = [v["datum"] for v in r["vrstice"] if v.get("datum")]
+    r["datum"] = max(datumi) if datumi else ""
+    return r
+
+
+def _shrani_dobavnico(stranka: str, ime: str, odtis: str, datum: str, vrstice: list):
+    """vrstice: [{naziv, art_id, kolicina, enota, datum}]. art_id "" = ni pri Alemarju. Povezave si zapomni."""
+    def sprememba(d):
+        if any(x["odtis"] == odtis and x["stranka"] == stranka for x in d["dokumenti"]):
+            return
+        d["dokumenti"].append({"id": str(uuid.uuid4())[:8], "odtis": odtis, "stranka": stranka, "ime": ime,
+                               "datum": datum, "uvozeno": _zdaj(), "vrstice": vrstice})
+        for v in vrstice:
+            d["ujemanja"][_norm_naziv(v["naziv"])] = v["art_id"]
+    _spremeni_dobavnice(sprememba)
+
+
+def _kaj_narocajo(dni: int = 180) -> dict:
+    """{stranka: {art_id: {"krat", "zadnjic", "kolicine": {enota: vsota}}}} iz naročil in uvoženih dobavnic."""
+    from datetime import timedelta
+    od = (datetime.strptime(_danes(), "%Y-%m-%d") - timedelta(days=dni)).strftime("%Y-%m-%d")
+    zg: dict = {}
+
+    def dodaj(stranka, dan, art_id, kolicina, enota):
+        if not art_id or dan < od:
+            return
+        z = zg.setdefault(stranka, {}).setdefault(art_id, {"dnevi": set(), "kolicine": {}})
+        z["dnevi"].add(dan)
+        z["kolicine"][enota] = round(z["kolicine"].get(enota, 0) + float(kolicina or 0), 3)
+    for dan, n in _beri_json(NAROCILA_FILE, {}).items():
+        if len(dan) == 10:
+            for v in n.get("vrstice", []):
+                dodaj(v["stranka"], dan, v["art_id"], v["kolicina"], v["enota"])
+    for d in _load_dobavnice()["dokumenti"]:
+        for v in d["vrstice"]:
+            dodaj(d["stranka"], v.get("datum") or d["datum"], v["art_id"], v["kolicina"], v["enota"])
+    for arts in zg.values():
+        for z in arts.values():
+            dnevi = z.pop("dnevi")
+            z.update(krat=len(dnevi), zadnjic=max(dnevi))
+    return zg
+
+
+def _render_dobavnice(teden: dict, tedni: list):
+    import hashlib
+    import pandas as pd
+    cenik = _veljavni_cenik(teden, tedni)
+    imena = [s["naziv"] for s in _load_stranke()]
+    if not imena:
+        st.info("Najprej dodaj stranke.")
+        return
+    if not cenik:
+        st.info("Najprej naloži Alemar cenik, da se artikli z dobavnic lahko povežejo.")
+        return
+    artikli = [{**a, "naziv_slo": a.get("naziv_slo") or a.get("naziv", ""), "cena": float(a["cena"])}
+               for a in cenik.get("artikli", []) if float(a.get("cena") or 0) > 0]
+    po_id   = {_art_id(a): a for a in artikli}
+    oznaka  = {i: f"{a['naziv_slo']}  ·  {i}" for i, a in po_id.items()}
+    iz_oznake = {o: i for i, o in oznaka.items()}
+
+    sporocilo = st.session_state.pop("dob_sporocilo", None)
+    if sporocilo:
+        st.success(sporocilo)
+    stranka = st.selectbox("Stranka", imena, index=None, placeholder="tipkaj …", key="dob_stranka")
+    if not stranka:
+        return
+
+    ver = st.session_state.get("dob_ver", 0)
+    datoteke = st.file_uploader(f"Dobavnice za {stranka} (PDF, Excel, CSV)", type=["pdf", "xlsx", "csv"],
+                                accept_multiple_files=True, key=f"dob_up_{stranka}_{ver}")
+    d = _load_dobavnice()
+    znani = {x["odtis"] for x in d["dokumenti"] if x["stranka"] == stranka}
+    za_pregled, nalozeno = [], {}
+    for f in datoteke or []:
+        vsebina = f.getvalue()
+        odtis = hashlib.sha256(vsebina).hexdigest()[:20]
+        if odtis in znani or odtis in nalozeno:
+            st.caption(f"»{f.name}« je pri tej stranki že uvožena.")
+            continue
+        try:
+            p = _preberi_dobavnico(vsebina, f.name)
+        except Exception as e:
+            st.error(f"»{f.name}« ni berljiva: {e}")
+            continue
+        vrste = p["vrstice"]
+        if any(v.get("stranka") for v in vrste):
+            # Zbirni izpis z več strankami: vzemi samo izbrano
+            vrste = [v for v in vrste if v.get("stranka", "").lower() == stranka.lower()]
+        if not vrste:
+            st.warning(f"V »{f.name}« ni najdenih artiklov" + (" za to stranko." if p["vrstice"] else
+                       ". Če je skenirana slika, besedila ni mogoče prebrati." if f.name.lower().endswith(".pdf") and len(p["besedilo"]) < 50 else "."))
+            continue
+        druge = [i for i in imena if i.lower() in p["besedilo"].lower()]
+        if druge and stranka not in druge:
+            st.warning(f"Na »{f.name}« piše {', '.join(druge)}, izbrana pa je {stranka}. Preveri.")
+        if not p["datum"]:
+            st.caption(f"»{f.name}«: datuma ni bilo mogoče prebrati, uporabljen je današnji.")
+        nalozeno[odtis] = (f.name, p["datum"] or _danes())
+        for v in vrste:
+            za_pregled.append({**v, "odtis": odtis, "datum": v.get("datum") or p["datum"] or _danes()})
+
+    if za_pregled:
+        # Isti artikel se pregleda enkrat, tudi če je na več dobavnicah
+        nazivi: dict = {}
+        for v in za_pregled:
+            k = _norm_naziv(v["naziv"])
+            nazivi.setdefault(k, {"naziv": v["naziv"], "krat": 0})["krat"] += 1
+        vrstice = []
+        for k, v in nazivi.items():
+            if k in d["ujemanja"] and (d["ujemanja"][k] == "" or d["ujemanja"][k] in po_id):
+                izbran, ocena = d["ujemanja"][k], "shranjeno"
+            else:
+                u = _ujemanja_artikla(v["naziv"], artikli, 1)
+                dobro = bool(u) and u[0][0] >= 60
+                izbran, ocena = (_art_id(u[0][1]) if dobro else ""), (f"{u[0][0]} %" if dobro else "?")
+            vrstice.append({"Na dobavnici": v["naziv"], "Alemar artikel": oznaka.get(izbran, _NI_PRI_ALEMARJU),
+                            "Ujemanje": ocena, "Krat": v["krat"]})
+        vrstice.sort(key=lambda x: (x["Ujemanje"] == "shranjeno", 0 if x["Ujemanje"] == "?" else 1,
+                                    int(x["Ujemanje"].split()[0]) if x["Ujemanje"][0].isdigit() else 0))
+        st.markdown(f"**Preveri povezave** ({len(nazivi)} artiklov, dobavnic: {len(nalozeno)}). Negotove so na vrhu.")
+        podpis = hashlib.sha256("".join(sorted(nalozeno)).encode()).hexdigest()[:10]
+        ur = st.data_editor(pd.DataFrame(vrstice), hide_index=True, use_container_width=True, key=f"dob_ed_{stranka}_{podpis}",
+                            column_order=["Ujemanje", "Na dobavnici", "Alemar artikel", "Krat"],
+                            disabled=["Na dobavnici", "Ujemanje", "Krat"], column_config={
+                                "Na dobavnici": st.column_config.TextColumn(width="large"),
+                                "Alemar artikel": st.column_config.SelectboxColumn(
+                                    options=[_NI_PRI_ALEMARJU] + sorted(iz_oznake), required=True, width="large")})
+        if st.button(f"💾 Shrani dobavnice za {stranka}", type="primary", key="dob_shrani"):
+            izbire = {_norm_naziv(r_["Na dobavnici"]): iz_oznake.get(r_["Alemar artikel"], "") for r_ in ur.to_dict("records")}
+            for odtis, (ime, datum) in nalozeno.items():
+                _shrani_dobavnico(stranka, ime, odtis, datum, [
+                    {"naziv": v["naziv"], "art_id": izbire.get(_norm_naziv(v["naziv"]), ""), "kolicina": v["kolicina"],
+                     "enota": v["enota"], "datum": v["datum"]} for v in za_pregled if v["odtis"] == odtis])
+            st.session_state["dob_ver"] = ver + 1
+            st.session_state["dob_sporocilo"] = f"Shranjeno za {stranka}. Število dobavnic: {len(nalozeno)}."
+            st.rerun()
+
+    kupuje = _kaj_narocajo().get(stranka, {})
+    st.markdown(f"**Kaj kupuje {stranka}** (zadnjih 180 dni, naročila in dobavnice)")
+    if not kupuje:
+        st.caption("Še ni podatkov.")
+    else:
+        st.dataframe(pd.DataFrame([{
+            "Artikel": po_id[i]["naziv_slo"] if i in po_id else f"šifra {i} (ni v trenutnem ceniku)", "Krat": z["krat"],
+            "Zadnjič": _fmt_datum(z["zadnjic"]), "Skupaj": " + ".join(f"{_fmt_kol(k)} {e}" for e, k in z["kolicine"].items())}
+            for i, z in sorted(kupuje.items(), key=lambda x: (-x[1]["krat"], x[0]))]), hide_index=True, use_container_width=True)
+    dokumenti = [x for x in d["dokumenti"] if x["stranka"] == stranka]
+    if dokumenti:
+        with st.expander(f"Uvožene dobavnice ({len(dokumenti)})"):
+            for x in sorted(dokumenti, key=lambda x: x["datum"], reverse=True):
+                o1, o2 = st.columns([11, 1])
+                o1.caption(f"{_fmt_datum(x['datum'])}  ·  {x['ime']}  ·  {len(x['vrstice'])} vrstic")
+                if o2.button("✕", key=f"dob_del_{x['id']}", help="Izbriši to dobavnico"):
+                    _spremeni_dobavnice(lambda dd, i=x["id"]: dd.update(dokumenti=[y for y in dd["dokumenti"] if y["id"] != i]))
+                    st.rerun()
+
+
 # ─── Pogled za Alemar (samo branje) ───────────────────────────────────────────
 
 def _zeton_ok(zeton: str) -> bool:
@@ -2393,410 +2726,38 @@ def render_alemar(zeton: str):
         vsebina()
 
 
-def _auto_prevedi_cenik(nas_cenik: dict, tid: str, ime_cenika: str, tedni: list) -> bool:
-    """Samodejno prevede vse artikle brez naziv_slo. Vrne True če je kaj prevedel."""
-    # Zberi vse neprevedene
-    neprevedeni_art = []
-    lokacije = []  # (sklop, podsklop, idx)
-    for sklop in SKLOPI:
-        sklop_data = nas_cenik.get(sklop, {})
-        if isinstance(sklop_data, list):
-            continue
-        for ps in PODSKOPI:
-            for idx, art in enumerate(sklop_data.get(ps, [])):
-                naziv_slo = (art.get("naziv_slo","") or "").strip()
-                naziv_orig = (art.get("naziv","") or "").strip()
-                # Prevedi če: prazno, ali enako kot original
-                if not naziv_slo or naziv_slo == naziv_orig:
-                    neprevedeni_art.append(art)
-                    lokacije.append((sklop, ps, idx))
-
-    if not neprevedeni_art:
-        return False
-
-    try:
-        import anthropic
-        api_key = _secret("ANTHROPIC_API_KEY","")
-        if not api_key:
-            return False
-        client = anthropic.Anthropic(api_key=api_key)
-        seznam = "\n".join([
-            f"{i+1}. {a.get('naziv','')} (lat: {a.get('latinski_naziv','')})"
-            for i, a in enumerate(neprevedeni_art)
-        ])
-        prompt = f"""Prevedi nazive rib in morskih sadežev v slovenščino. Kratek, jasen prevod.
-
-Slovar: Šarun=Šur, Totano=Totani, Calamaro=Lignji, Anello=Obročki, Ricciola=Gof,
-Ombrina=Grba, Pagello=Ribon, Pagro=Pagar, Dentice=Zobatec, Spigola/Branzino=Brancin,
-Orata=Orada, Sgombro=Skuša, Acciuga/Alice=Sardon, Cefalo=Cipelj, Rombo chiodato=Romb,
-Soaso=Romb (gladki), Sogliola=Morski list, Platessa=Morska plošča, Astice=Jastog, Aragosta=Rarog,
-Coda di rospo=Morska spaka (repi), Rana pescatrice=Morska spaka, Anguilla=Jegulja,
-Merluzzo nordico=Polenovka (Trska), Merluzzo d'Alaska=Aljaški polak, Nasello=Oslič, Eglefino=Vahnja,
-Salmone=Losos, Trota=Postrv, Polpo=Hobotnica, Moscardino=Muškatna hobotnica, Seppia=Sipa,
-Vongole veraci=Kočice, Lupino=Venerice, Fasolaro=Lepotke, Tartufo=Ladinke, Cozze=Klapavice,
-Cappasanta=Jakobova pokrovača, Canestrello=Mala pokrovača, Gamberi=Kozice, Scampi=Škampi,
-Filone=Filon, Trancio=Tranča, Arrosto=Pečenka, Pesce spada=Mečarica, Pesce San Pietro=Kovač,
-Triglia=Trlja (Bradač), Scorfano=Škarpena, Tonno=Tun, Halibut=Halibut, SUP=superior
-
-Vrni SAMO JSON, brez markdown:
-[{{"idx": 1, "naziv_slo": "prevod"}}, ...]
-
-Artikli:
-{seznam}"""
-        resp = client.messages.create(
-            model="claude-opus-4-6", max_tokens=4096,
-            messages=[{"role":"user","content":prompt}]
-        )
-        raw = resp.content[0].text.strip().replace("```json","").replace("```","").strip()
-        prevodi = json.loads(raw)
-        prevodi_map = {p["idx"]: p.get("naziv_slo","") for p in prevodi}
-        for i, art in enumerate(neprevedeni_art):
-            prevod = prevodi_map.get(i+1,"").strip()
-            if prevod:
-                art["naziv_slo"] = prevod
-        return True
-    except Exception:
-        return False
-
-
-
-def _render_nas_cenik(ime_cenika: str, teden: dict, tedni: list):
-    nas_cenik = teden["nasi_ceniki"][ime_cenika]
-    nas_cenik = _migracija_stari_format(nas_cenik)
-    nas_cenik = _prerazporedi_podskope(nas_cenik)
-    teden["nasi_ceniki"][ime_cenika] = nas_cenik
-    logo_b64  = _logo_b64()
-    tid       = teden["id"]
-
-    # ── Apliciranje skupinske marže iz session_state ─────────────────────
-    for sklop in SKLOPI:
-        for podsklop in PODSKOPI:
-            sm_key = f"skupna_marza_{tid}_{ime_cenika}_{sklop}_{podsklop}"
-            m = st.session_state.get(sm_key, 0.0)
-            if m and m > 0:
-                artikli_sm = nas_cenik.get(sklop,{}).get(podsklop,[])
-                arts_sm    = sorted(artikli_sm, key=lambda a: (a.get("naziv_slo") or a.get("naziv","")).lower())
-                for a_idx, art in enumerate(arts_sm):
-                    nc_v = float(art.get("cena",0))
-                    if nc_v > 0:
-                        pc   = round(nc_v*(1+m/100), 2)
-                        art["marza_pct"]     = m
-                        art["cena_prodajna"] = pc
-                        # Posodobi session_state polj da se osvežijo v UI
-                        uid = f"{tid}_{ime_cenika}_{sklop}_{podsklop}_{a_idx}"
-                        st.session_state[f"marza_{uid}"] = float(m)
-                        st.session_state[f"prod_{uid}"]  = float(pc)
-
-    # ── Apliciranje posameznih marž iz session_state ─────────────────────
-    for sklop in SKLOPI:
-        sklop_data = nas_cenik.get(sklop,{})
-        if isinstance(sklop_data, list):
-            continue
-        for podsklop in PODSKOPI:
-            artikli = sklop_data.get(podsklop,[])
-            arts_s  = sorted(artikli, key=lambda a: (a.get("naziv_slo") or a.get("naziv","")).lower())
-            for a_idx, art in enumerate(arts_s):
-                uid    = f"{tid}_{ime_cenika}_{sklop}_{podsklop}_{a_idx}"
-                nc_key = f"cena_{uid}"
-                m_key  = f"marza_{uid}"
-                pc_key = f"prod_{uid}"
-                # NC sprememba
-                if nc_key in st.session_state:
-                    new_nc = float(st.session_state[nc_key])
-                    if new_nc != float(art.get("cena",0)):
-                        art["cena"] = new_nc
-                        m = float(art.get("marza_pct",0))
-                        if new_nc > 0 and m > 0:
-                            art["cena_prodajna"] = round(new_nc*(1+m/100), 2)
-                # Marža sprememba
-                if m_key in st.session_state:
-                    new_m = float(st.session_state[m_key])
-                    if new_m != float(art.get("marza_pct",0)):
-                        art["marza_pct"] = new_m
-                        nc_v = float(art.get("cena",0))
-                        if nc_v > 0:
-                            art["cena_prodajna"] = round(nc_v*(1+new_m/100), 2)
-                # PC sprememba
-                if pc_key in st.session_state:
-                    new_pc = float(st.session_state[pc_key])
-                    if new_pc != float(art.get("cena_prodajna",0)):
-                        art["cena_prodajna"] = new_pc
-                        nc_v = float(art.get("cena",0))
-                        if nc_v > 0 and new_pc > 0:
-                            art["marza_pct"] = round((new_pc/nc_v - 1)*100, 1)
-
-    # Posodobi session_state (ne shranjuj na disk — samo ob eksplicitnem "Shrani")
-    st.session_state["ceniki_tedni"] = tedni
-
-    # ── Avtomatsko prevajanje ob prvem prikazu ───────────────────────────
-    prevedi_key = f"prevedeno_{tid}_{ime_cenika}"
-    if not st.session_state.get(prevedi_key, False):
-        with st.spinner("🌐 Prevajam nazive..."):
-            if _auto_prevedi_cenik(nas_cenik, tid, ime_cenika, tedni):
-                st.session_state["ceniki_tedni"] = tedni
-                _save_ceniki(tedni)
-        st.session_state[prevedi_key] = True
-
-    # ── Iskalnik + filter ────────────────────────────────────────────────
-    sc1, sc2, sc3 = st.columns([3, 2, 2])
-    with sc1:
-        iskanje  = st.text_input("🔍 Išči artikel", key=f"isk_{tid}_{ime_cenika}", placeholder="npr. brancin...")
-    with sc2:
-        filter_s = st.selectbox("Sklop", ["Vsi"] + SKLOPI, key=f"fs_{tid}_{ime_cenika}")
-    with sc3:
-        filter_ps = st.selectbox("Tip", ["Vsi", "Cele ribe", "Fileji"], key=f"fps_{tid}_{ime_cenika}")
-
-    st.markdown("---")
-
-    st.caption("🤖 Samodejno sestavi: prevzame vse artikle iz najnovejšega Alemar cenika. Obstoječi HoReCa cenik tega dne zamenja, marže ohrani.")
-    if st.button(f"🤖 Samodejno sestavi {ime_cenika}",
-                 key=f"auto_{tid}_{ime_cenika}",
-                 disabled=not _najnovejsi_ceniki(teden.get("ceniki_dob", []))):
-        nas_cenik = _sestavi_nas_cenik(teden, tedni)
-        teden["nasi_ceniki"][ime_cenika] = nas_cenik
-        st.session_state.pop(f"prevedeno_{tid}_{ime_cenika}", None)
-        st.session_state["ceniki_tedni"] = tedni
-        _save_ceniki(tedni)
-        st.rerun()
-
-    # ── Ročno dodajanje ──────────────────────────────────────────────────
-    with st.expander("➕ Ročno dodaj artikel", expanded=False):
-        rc1, rc2, rc3 = st.columns(3)
-        with rc1:
-            r_naziv  = st.text_input("SLO naziv", key=f"rn_{tid}_{ime_cenika}")
-            r_lat    = st.text_input("Latinski naziv", key=f"rl_{tid}_{ime_cenika}")
-        with rc2:
-            r_cena   = st.number_input("Nakupna €/kg", min_value=0.0, step=0.01, key=f"rc_{tid}_{ime_cenika}")
-            r_prod   = st.number_input("Prodajna €/kg", min_value=0.0, step=0.01, key=f"rp_{tid}_{ime_cenika}")
-        with rc3:
-            r_sklop  = st.selectbox("Sklop", SKLOPI, key=f"rs_{tid}_{ime_cenika}")
-            r_ps     = st.selectbox("Podsklop", PODSKOPI, key=f"rps_{tid}_{ime_cenika}")
-            r_por    = st.text_input("Poreklo (ISO)", key=f"ro_{tid}_{ime_cenika}")
-            r_dob    = st.text_input("Dobavitelj", key=f"rd_{tid}_{ime_cenika}")
-        if st.button("Dodaj", key=f"radd_{tid}_{ime_cenika}") and r_naziv:
-            nas_cenik[r_sklop][r_ps].append({
-                "naziv_slo": r_naziv, "naziv": r_naziv,
-                "latinski_naziv": r_lat, "cena": r_cena,
-                "cena_prodajna": r_prod,
-                "marza_pct": round((r_prod/r_cena - 1)*100, 1) if r_cena > 0 else 0,
-                "enota": "kg", "poreklo": r_por, "sklop": r_sklop, "podsklop": r_ps,
-                "dobavitelj": r_dob,
-            })
-            st.session_state["ceniki_tedni"] = tedni
-            _save_ceniki(tedni)
-            st.rerun()
-
-    # ── Prikaz po sklopih / podsklopih ──────────────────────────────────
-    total_art = sum(
-        len(nas_cenik.get(s,{}).get(ps,[]))
-        for s in SKLOPI for ps in PODSKOPI
-    )
-    if total_art == 0:
-        st.info("Cenik je prazen. Uporabi 'Samodejno sestavi' ali dodaj ročno.")
-        return
-
-    vse_cene_cache: dict = {}
-    for sklop in SKLOPI:
-        if filter_s != "Vsi" and sklop != filter_s:
-            continue
-        sklop_data = nas_cenik.get(sklop, {})
-        if isinstance(sklop_data, list):
-            sklop_data = {"Cele ribe": sklop_data}
-
-        for podsklop in PODSKOPI:
-            if filter_ps != "Vsi" and podsklop != filter_ps:
-                continue
-            artikli_sklop = sklop_data.get(podsklop, [])
-            artikli_sort  = sorted(
-                artikli_sklop,
-                key=lambda a: (a.get("naziv_slo") or a.get("naziv","")).lower()
-            )
-            if iskanje:
-                artikli_sort = [
-                    a for a in artikli_sort
-                    if iskanje.lower() in (a.get("naziv_slo") or a.get("naziv","")).lower()
-                    or iskanje.lower() in a.get("naziv","").lower()
-                ]
-            if not artikli_sort:
-                continue
-
-            # Header podsklopa
-            if podsklop == "Fileji":
-                ps_label = f"🔪 {sklop} — fileji"
-            else:
-                ps_label = f"{SKLOP_IKONA.get(sklop,'')} {sklop} — cele ribe"
-            st.markdown(f"#### {ps_label}")
-
-            # Skupinska marža + glava tabele z izvoz checkboxom
-            sm_key = f"skupna_marza_{tid}_{ime_cenika}_{sklop}_{podsklop}"
-            # Izberi vse za izvoz v tem podsklopu
-            master_izvoz_key = f"izvoz_master_{tid}_{ime_cenika}_{sklop}_{podsklop}"
-            prev_mik = f"izvoz_prev_{tid}_{ime_cenika}_{sklop}_{podsklop}"
-            h0,h1,h2,h3,h4,h5,h6,h7,h8 = st.columns([0.5,2.5,2,1.5,1.2,1.2,1.2,1.5,0.5])
-            with h0:
-                master_izvoz = st.checkbox("☑", key=master_izvoz_key,
-                                           help="Izberi vse za izvoz")
-                prev_mi = st.session_state.get(prev_mik, None)
-                if prev_mi is not None and master_izvoz != prev_mi:
-                    for ai in range(len(artikli_sort)):
-                        st.session_state[f"izvoz_sel_{tid}_{ime_cenika}_{sklop}_{podsklop}_{ai}"] = master_izvoz
-                st.session_state[prev_mik] = master_izvoz
-            h1.markdown("**SLO naziv**")
-            h2.markdown("**Latinski naziv**")
-            h3.markdown("**Poreklo**")
-            h4.markdown("**Nakupna €**")
-            with h5:
-                st.number_input(
-                    "Marža %", min_value=0.0, max_value=500.0,
-                    value=0.0, step=0.5, format="%.1f",
-                    key=sm_key,
-                    help="Skupna marža za vse v tem sklopu — vpišeš in pritisni Enter"
-                )
-            h6.markdown("**Prod. €**")
-            h7.markdown("**Dobavitelj ↙**")
-            h8.markdown("")
-            st.markdown("---")
-
-            for a_idx, art in enumerate(artikli_sort):
-                lat_key = (art.get("latinski_naziv") or art.get("naziv","")).lower().strip()
-                if lat_key not in vse_cene_cache:
-                    prim = []
-                    for cenik in teden.get("ceniki_dob",[]):
-                        for a2 in cenik.get("artikli",[]):
-                            l2 = (a2.get("latinski_naziv") or a2.get("naziv","")).lower().strip()
-                            if l2 == lat_key:
-                                prim.append(f"{cenik['dobavitelj']}: {a2.get('cena',0):.2f} €")
-                    vse_cene_cache[lat_key] = prim
-                prim = vse_cene_cache[lat_key]
-                uid  = f"{tid}_{ime_cenika}_{sklop}_{podsklop}_{a_idx}"
-                naziv_orig = art.get("naziv","")
-                dob_art    = art.get("dobavitelj","")
-                zelena     = _zelena_oznaka(dob_art, naziv_orig)
-                c0,c1,c2,c3,c4,c5,c6,c7,c8 = st.columns([0.5,2.5,2,1.5,1.2,1.2,1.2,1.5,0.5])
-                with c0:
-                    st.checkbox("", key=f"izvoz_sel_{tid}_{ime_cenika}_{sklop}_{podsklop}_{a_idx}",
-                                help="Vključi v izvoz za stranke")
-                with c1:
-                    naziv_val = art.get("naziv_slo") or art.get("naziv","")
-                    new_val = st.text_input(
-                        "slo", value=naziv_val,
-                        key=f"nslo_{uid}", label_visibility="collapsed")
-                    art["naziv_slo"] = new_val
-                    if zelena:
-                        st.caption(zelena)
-                with c2:
-                    st.caption(art.get("latinski_naziv","—"))
-                with c3:
-                    st.caption(art.get("poreklo","—"))
-                with c4:
-                    st.number_input("nc", value=float(art.get("cena",0)), min_value=0.0,
-                        format="%.2f", key=f"cena_{uid}", label_visibility="collapsed")
-                with c5:
-                    st.number_input("m", value=float(art.get("marza_pct",0)), min_value=0.0,
-                        max_value=500.0, format="%.1f", key=f"marza_{uid}", label_visibility="collapsed")
-                with c6:
-                    st.number_input("pc", value=float(art.get("cena_prodajna",0)), min_value=0.0,
-                        format="%.2f", key=f"prod_{uid}", label_visibility="collapsed")
-                with c7:
-                    dob = art.get("dobavitelj","")
-                    if prim and len(prim) > 1:
-                        st.caption(f"✅ {dob}", help="\n".join(prim))
-                    else:
-                        st.caption(dob)
-                with c8:
-                    if st.button("✕", key=f"rm_{uid}", help="Odstrani"):
-                        art_id = id(art)
-                        orig   = next((i for i,a in enumerate(artikli_sklop) if id(a)==art_id), None)
-                        if orig is not None:
-                            artikli_sklop.pop(orig)
-                        st.session_state["ceniki_tedni"] = tedni
-                        _save_ceniki(tedni)
-                        st.rerun()
-
-    if st.button(f"💾 Shrani {ime_cenika}", key=f"save_{tid}_{ime_cenika}",
-                 type="primary", use_container_width=True):
-        st.session_state["ceniki_tedni"] = tedni
-        _save_ceniki(tedni)
-        st.success("Shranjeno.")
-
-    # ── Izvoz cenika za stranke ──────────────────────────────────────────
-    st.divider()
-    st.markdown("**Izvoz cenika za stranke**")
-    st.caption("Artikle za izvoz označi z ☑ v tabeli zgoraj.")
-
-    # Zberi izbrane artikle iz checkboxev v tabeli
-    izbrani_izvoz = []
-    for sklop in SKLOPI:
-        sklop_data = nas_cenik.get(sklop, {})
-        if isinstance(sklop_data, list):
-            sklop_data = {"Cele ribe": sklop_data}
-        for podsklop in PODSKOPI:
-            arts = sorted(sklop_data.get(podsklop,[]),
-                          key=lambda a: (a.get("naziv_slo") or a.get("naziv","")).lower())
-            for a_idx, art in enumerate(arts):
-                sel_key = f"izvoz_sel_{tid}_{ime_cenika}_{sklop}_{podsklop}_{a_idx}"
-                if st.session_state.get(sel_key, False):
-                    izbrani_izvoz.append((sklop, podsklop, art))
-
-    n_izbranih = len(izbrani_izvoz)
-    if n_izbranih == 0:
-        st.caption("Ni izbranih artiklov za izvoz.")
-        return
-    else:
-        st.caption(f"Izbrano za izvoz: {n_izbranih} artiklov")
-
-    # HTML — samo SLO naziv, latinski naziv, PV
-    html_vsebina = _glava_html(
-        f"Cenik {ime_cenika}",
-        f"{_oznaka_dneva(teden)} &nbsp;·&nbsp; Cene brez DDV",
-        logo_b64
-    )
-    for sklop in SKLOPI:
-        for podsklop in PODSKOPI:
-            arts_s = sorted(
-                [a for s,ps,a in izbrani_izvoz if s==sklop and ps==podsklop],
-                key=lambda a: (a.get("naziv_slo") or a.get("naziv","")).lower()
-            )
-            if arts_s:
-                naziv_sek = f"{sklop} — fileji" if podsklop == "Fileji" else f"{sklop} — cele ribe"
-                html_vsebina += _sklop_html_izvoz(naziv_sek, arts_s)
-    html_vsebina += ('<div style="border-top:0.5px solid #ddd;padding-top:5px;'
-                     'display:flex;justify-content:space-between;margin-top:8px;">'
-                     '<div style="font-size:9px;color:#aaa;">Oltre Con d.o.o. · Orehovlje 2/f, 5291 Miren · SI19211210</div>'
-                     '<div style="font-size:9px;color:#aaa;">1/1</div></div>')
-    html_full = (f'<!DOCTYPE html><html><head><meta charset="utf-8">'
-                 f'<style>body{{font-family:Arial,sans-serif;font-size:11px;color:#222;margin:20px 40px;}}'
-                 f'*{{box-sizing:border-box;}}</style></head><body>{html_vsebina}</body></html>')
-
-    col_h, col_x = st.columns(2)
-    with col_h:
-        st.download_button("⬇️ Prenesi HTML cenik", data=html_full.encode("utf-8"),
-            file_name=f"cenik_{ime_cenika}_{teden['datum_od']}.html", mime="text/html",
-            key=f"dl_html_{tid}_{ime_cenika}")
-    with col_x:
-        try:
-            import pandas as pd, io
-            vrstice_xl = [{
-                "Naziv":          a.get("naziv_slo") or a.get("naziv",""),
-                "Latinski naziv": a.get("latinski_naziv",""),
-                "Cena €":         float(a.get("cena_prodajna") or a.get("cena") or 0),
-                "Enota":          a.get("enota") or "kg",
-            } for s,ps,a in izbrani_izvoz]
-            df_xl = pd.DataFrame(vrstice_xl)
-            buf_xl = io.BytesIO()
-            with pd.ExcelWriter(buf_xl, engine="openpyxl") as writer:
-                df_xl.to_excel(writer, index=False, sheet_name=f"Cenik {ime_cenika}")
-                ws = writer.sheets[f"Cenik {ime_cenika}"]
-                for col_l, w in zip(["A","B","C","D"], [60, 24, 12, 8]):
-                    ws.column_dimensions[col_l].width = w
-            st.download_button("⬇️ Prenesi Excel cenik", data=buf_xl.getvalue(),
-                file_name=f"cenik_{ime_cenika}_{teden['datum_od']}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                key=f"dl_xl_{tid}_{ime_cenika}")
-        except ImportError:
-            st.warning("Manjka pandas/openpyxl.")
-
 # ─── RENDER ──────────────────────────────────────────────────────────────────
+
+def _render_izvoz_cenika(teden: dict):
+    """Celoten cenik v slovenščini za stranke (HTML in Excel)."""
+    import pandas as pd, io
+    cenik   = _najnovejsi_ceniki(teden.get("ceniki_dob", []))
+    artikli = [a for c in cenik for a in c.get("artikli", []) if float(a.get("cena") or 0) > 0]
+    if not artikli:
+        return
+    uredi  = lambda a: (a.get("naziv_slo") or a.get("naziv", "")).lower()
+    glava  = _glava_html("Cenik", f"{_oznaka_dneva(teden)} &nbsp;·&nbsp; Cene brez DDV", _logo_b64())
+    html, vrste = glava, []
+    for sklop in SKLOPI:
+        for ps in PODSKOPI:
+            arts = sorted([a for a in artikli if a.get("sklop") == sklop and a.get("podsklop") == ps], key=uredi)
+            html += _sklop_html_izvoz(f"{sklop} — {'fileji' if ps == 'Fileji' else 'cele ribe'}", arts)
+            vrste += [{"Naziv": a.get("naziv_slo") or a.get("naziv", ""), "Latinski naziv": a.get("latinski_naziv", ""),
+                       "Cena €": float(a["cena"]), "Enota": a.get("enota") or "kg"} for a in arts]
+    html = ('<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;font-size:11px;'
+            f'color:#222;margin:20px 40px;}}*{{box-sizing:border-box;}}</style></head><body>{html}</body></html>')
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        pd.DataFrame(vrste).to_excel(writer, index=False, sheet_name="Cenik")
+        for stolpec, sirina in zip("ABCD", [70, 24, 12, 8]):
+            writer.sheets["Cenik"].column_dimensions[stolpec].width = sirina
+    e1, e2 = st.columns(2)
+    e1.download_button("⬇️ Cenik za stranke (HTML)", html.encode("utf-8"), mime="text/html", use_container_width=True,
+                       file_name=f"cenik_{teden['datum_od']}.html", key=f"dl_html_{teden['id']}")
+    e2.download_button("⬇️ Cenik za stranke (Excel)", buf.getvalue(), use_container_width=True,
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                       file_name=f"cenik_{teden['datum_od']}.xlsx", key=f"dl_xl_{teden['id']}")
+
 
 def _render_alemar_cenik(teden: dict, tedni: list):
     _tid = teden["id"]
@@ -2833,9 +2794,6 @@ def _render_alemar_cenik(teden: dict, tedni: list):
         for msg in uspesni: st.success(msg)
         for msg in napake:  st.error(msg)
         if uspesni:
-            # Prazen HoReCa cenik se napolni sam; obstoječega (z maržami) ne povozi
-            if _prestej_artiklov(teden).get("HoReCa", 0) == 0:
-                teden["nasi_ceniki"]["HoReCa"] = _sestavi_nas_cenik(teden, tedni)
             st.session_state[f"up_reset_{_tid}"] = _up_n + 1
             st.session_state["ceniki_tedni"] = tedni
             _save_ceniki(tedni)
@@ -2847,7 +2805,8 @@ def _render_alemar_cenik(teden: dict, tedni: list):
     if not teden.get("ceniki_dob"):
         st.caption("Naloži Alemar cenik (PDF) z gumbom zgoraj.")
     else:
-        st.caption("Za HoReCa in naročilo se uporabi najnovejši Alemar cenik.")
+        st.caption("Za naročila se uporabi najnovejši Alemar cenik.")
+        _render_izvoz_cenika(teden)
         for cenik in teden["ceniki_dob"]:
             brez_prev = sum(1 for a in cenik.get("artikli",[]) if not _ima_prevod(a))
             rdeca = " 🔴" if brez_prev > 0 else ""
@@ -2956,7 +2915,7 @@ def _izberi_dan(tedni: list) -> dict:
                 st.session_state["dan_novi"] = zagotovi(_parse_datum_input(d))["id"]
                 st.rerun()
         with st.popover("🗑 Izbriši cenik izbranega dne", use_container_width=True):
-            st.caption("Izbriše Alemar in HoReCa cenik tega zapisa. Naročila strank ostanejo.")
+            st.caption("Izbriše Alemar cenik tega dne. Naročila strank ostanejo.")
             if st.button("Izbriši", key=f"sb_del_{izbran}", disabled=_prazen_dan(po_id[izbran])):
                 tedni[:] = [x for x in tedni if x["id"] != izbran]
                 _save_ceniki(tedni)
@@ -2971,26 +2930,16 @@ def render():
     teden = _izberi_dan(tedni)
 
     for t in tedni:
-        # Zagotovi nov format + pravilen podsklop
-        for ime in NASI_CENIKI:
-            if ime not in t.get("nasi_ceniki", {}):
-                t.setdefault("nasi_ceniki", {})[ime] = _prazen_nas_cenik()
-            else:
-                t["nasi_ceniki"][ime] = _migracija_stari_format(t["nasi_ceniki"][ime])
         for cenik in t.get("ceniki_dob", []):
             for art in cenik.get("artikli", []):
                 art["podsklop"] = _dolocii_podsklop(art)
-
-    # Izbor za izvoz naj preživi preklop razdelka
-    for k in [k for k in st.session_state if str(k).startswith("izvoz_")]:
-        st.session_state[k] = st.session_state[k]
 
     veljavni = _veljavni_cenik(teden, tedni)
     opis = f"Alemar cenik {_fmt_datum(veljavni.get('datum','')) or '—'}, {len(veljavni.get('artikli',[]))} artiklov" if veljavni else "ni cenika"
     st.markdown(f"### {_oznaka_dneva(teden)}  ·  {opis}")
 
     # Izriše se samo izbrani razdelek (zavihki bi vsakič izrisali vse)
-    razdelki = ["📋 Naročila", "📥 Alemar cenik", "🍽️ HoReCa", "👥 Stranke", "📊 Analiza cen"]
+    razdelki = ["📋 Naročila", "📥 Alemar cenik", "👥 Stranke in dobavnice", "📊 Analiza cen"]
     razdelek = st.radio("Razdelek", razdelki, index=0 if veljavni else 1, horizontal=True,
                         key="ceniki_razdelek", label_visibility="collapsed")
     st.divider()
@@ -3000,20 +2949,12 @@ def render():
     elif razdelek == razdelki[1]:
         _render_alemar_cenik(teden, tedni)
     elif razdelek == razdelki[2]:
-        vir = teden
-        if not _najnovejsi_ceniki(teden.get("ceniki_dob", [])) and _prestej_artiklov(teden).get("HoReCa", 0) == 0:
-            vir = next((t for t in _prejsnji(teden, tedni) if _prestej_artiklov(t).get("HoReCa", 0) > 0), teden)
-            if vir is not teden:
-                st.info(f"Za ta dan ni novega cenika. Prikazan je HoReCa cenik z dne {_oznaka_dneva(vir)}; spremembe se shranijo vanj.")
-        _render_nas_cenik("HoReCa", vir, tedni)
-    elif razdelek == razdelki[3]:
+        _render_dobavnice(teden, tedni)
+        st.divider()
+        st.markdown("#### Baza strank")
         _render_stranke()
     else:
-        s_ceniki = [t for t in tedni if t.get("ceniki_dob")]
-        if teden in s_ceniki:
-            _render_analiza(s_ceniki, next(i for i, t in enumerate(s_ceniki) if t is teden), teden["id"])
-        else:
-            st.info("Za ta dan ni naloženega cenika.")
+        _render_analiza(teden, tedni)
 
     st.session_state["ceniki_tedni"] = tedni
     # Ceniki se na disk shranijo samo ob nalaganju in kliku "Shrani"; naročila in stranke sproti
