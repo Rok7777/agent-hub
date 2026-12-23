@@ -1865,6 +1865,77 @@ _ALEMAR_SIFRE = {
 }
 
 
+# Alemar šifra → naša šifra (Minimax). Popravki in novi artikli: »Alemar cenik« → »Naše šifre«.
+_NASE_SIFRE = {
+    '1012': 'KORSH3000', '1042': 'SDNRX0003', '1068': 'CRNRX0400', '1086': 'BRASG0200', '1087': 'BRASG0300',
+    '1088': 'BRASG04600', '1089': 'BRASG0600', '1090': 'BRASG0800', '1096': 'BRASH0800', '1097': 'BRASH1000',
+    '1103': 'TUNSS0100', '1117': 'MOLSF0000', '1133': 'MHOSX0000', '1146': 'MZMSH0000', '1160': 'ROGSD0500',
+    '1174': 'VENSX0000', '1200': 'OSTSF0302', '1201': 'JASSE0003', '1203': 'BOTRX0000', '1210': 'KAVRX0000',
+    '1240': 'JASSK0000', '1274': 'JASSE0004', '1287': 'KANSX0002', '1292': 'SARSH0002', '1313': 'POLZX1001',
+    '1334': 'MSPRX0000', '1342': 'LOSDN0500', '1346': 'INCRX0003', '1363': 'SKRSH1000', '1384': 'SKUSS0000',
+    '1396': 'POSRI0000', '1397': 'BRASH0600', '1400': 'ORASG0200', '1401': 'ORASG0300', '1402': 'ORASG0400',
+    '1403': 'ORASG0600', '1416': 'KORSH4000', '1424': 'VENSX0000', '1443': 'OSLSF0002', '1445': 'KORST4000',
+    '1455': 'KPLSN0000', '1501': 'PEDSS0000', '1524': 'SKUSF0000', '1526': 'MPASX0000', '1530': 'KAPSA0000',
+    '1532': 'JASSE0002', '1537': 'KAPSA0100', '1540': 'SIPSX0000', '1541': 'SIPSX0000', '1543': 'GIRSH0000',
+    '1546': 'KOZRX0000', '1547': 'SURRX0000', '1561': 'LPOSI0000', '1563': 'LPOSI0001', '1565': 'LPOSI0002',
+    '1566': 'JEGSX0000', '1582': 'PEDSS0000', '1583': 'DONSH0000', '1586': 'FAZSX0000', '1590': 'MZASX1002',
+    '1618': 'KOZRX0001', '1627': 'MZASH1000', '1629': 'MZARX0000', '1661': 'VONSH0000', '1666': 'NOSSX0002',
+    '1673': 'BRASS1000', '1680': 'JASSE0000', '1691': 'TUNDX0000', '1718': 'KOVSM2000', '1721': 'LOSSX4000',
+    '1722': 'LOSSX5000', '1728': 'RAKSA0000', '1730': 'RAKSH0000', '1767': 'POLRX0001', '1784': 'OSTSF0204',
+    '1839': 'ROMSP0800', '1842': 'ROMSP1000', '1843': 'ROMSS1500', '1850': 'PAGSG1000', '1860': 'QPOLRX1001',
+    '1870': 'ORASD1400', '1878': 'HOBSH0000', '1919': 'POLRX0000', '1935': 'SIPSX1000', '1939': 'KOVSI1000',
+    '1943': 'BRASS1500', '2004': 'XSKAZM3001', '2024': 'XHOBZT1000', '2033': 'GPLZX0001', '2034': 'MPLZX0002',
+    '2037': 'KOZZS0100', '2040': 'KOZZC1001', '2041': 'MPEZX0001', '2043': 'MZAZX0202', '2068': 'YNOSZX0002',
+    '2079': 'MECZX0002', '2097': 'KOZZN0001', '2103': 'KOVZX0002', '2115': 'LOSZD0012', '2123': 'SARZX0002',
+    '2139': 'MECZX0003', '2145': 'KAPZX3000', '2152': 'YPANZX0002', '2157': 'KANZX0100', '2179': 'KANZH0200',
+    '2220': 'GIRZH0000', '2245': 'XVONZX0002', '2250': 'KPLZX0000', '2271': 'SIPZX0300', '2279': 'LIGZM0300',
+    '2289': 'SARZH0002', '2297': 'KAPZP0100', '2314': 'LIGZO1001', '2315': 'LIGZC0501', '2322': 'LIGZA0000',
+    '2383': 'MHOZT0000', '2394': 'YSIPZX0000', '2402': 'SARZX0002', '2403': 'GIRZT0000', '2406': 'XSKAZM3002',
+    '2408': 'SKAZM2001', '2411': 'YMHOZX0001', '2412': 'YMHOZX0001', '2484': 'MZAZX0502', '2493': 'SKAZM1700',
+    '2498': 'SKAZM1300', '2526': 'MHOZT0000', '2532': 'HOBRM0021', '2534': 'SKAZM2000', '2540': 'LIGZA0000',
+    '2546': 'SKAZM0801', '2574': 'KOVZX0202', '2582': 'LISZX0300', '2586': 'KAPZM0801', '2594': 'YTUNZR0102',
+    '2596': 'XKOZZT0031', '2600': 'KAPZA0000', '2605': 'XLIGZP1411', '2621': 'MZAZX0502', '2635': 'KRMZX0000',
+    '2644': 'XSIPZX0500', '2653': 'TOTZX0001', '2666': 'KORZM3002', '2699': 'XTUNZX0001', '2707': 'HOBZT0500',
+    '2708': 'HOBZT0400', '2709': 'OSLZX0002', '2760': 'KOZZL1000', '2761': 'KOZZL2000', '2770': 'LAZGABU',
+    '2771': 'LAZJELO', '2778': 'KOZZH0001', '2813': 'MRIZX0000', '2836': 'TUNZX0000', '2838': 'RAKZX2000',
+    '2849': 'SKAZB0600', '2875': 'SKAZM3002', '2876': 'SKAZB1000', '2877': 'SKAZB1600', '2879': 'SKAZB3000',
+    '2881': 'XHOBZT0800', '2899': 'XSIPZX0500', '2907': 'MECZX0002', '2915': 'MZAZX1401', '2921': 'KOZZS0200',
+    '2922': 'KOZZS0300', '2931': 'ORAZF0002', '2934': 'SKAZC0000', '2936': 'KANZX0101', '2958': 'SIPZX1001',
+    '2990': 'TUNZX0000', '2997': 'XJASZK0001', '3027': 'VONZX0000', '3029': 'LAZBAK', '3030': 'BRAZF0012',
+    '3034': 'XSKAZM1310', '3036': 'ORAZF0002', '3037': 'POLZX0000', '3047': 'PEDZX0001', '3048': 'PEDZX0002',
+    '3080': 'GOFZP0302', '3094': 'LIGZP0400', '3108': 'SDNZX0002', '3116': 'SIPZX1001', '3117': 'SIPZX0500',
+    '3141': 'KAPZP0100', '3158': 'MZAZX1002', '3160': 'MZAZX0202', '3188': 'LOSZD0002', '3194': 'SIPZX6100',
+    '3203': 'XSIPZX0500', '3209': 'MJERH0000', '3217': 'KOZZK4000', '3219': 'PEDZX0000', '3224': 'HOBZT0300',
+    '3225': 'HOBZT0600', '3229': 'KOZZN0002', '3234': 'MJERH0000', '3235': 'LIGZP2400', '3236': 'XLIGZP1401',
+    '3237': 'SIPZX1001', '3238': 'YJASZE0000', '3251': 'MZAZX1202', '3252': 'MZAZX0502', '3254': 'KAPZP3000',
+    '3255': 'LIGZP1400', '3256': 'SDNZX0002', '3257': 'KOZZA1000', '3554': 'PAGST1500', '4033': 'QLOSSX4002',
+    '4034': 'LOSSX3002', '4037': 'BRASH0300', '4038': 'BRASH0400', '4040': 'BRASH1000', '4065': 'HOBZT0300',
+    '4090': 'TUNSS0100', '4091': 'TUNSS0100', '4125': 'QLOSSX4002', '4126': 'LOSSX3002', '4139': 'JEGSX0002',
+    '4202': 'VONSH0000', '4206': 'LOSDN0501', '4232': 'YSIPZX0000', '4245': 'SDNRX0001', '4250': 'BRASH1500',
+    '4275': 'TRLZF0002', '4278': 'JASSE0003', '4290': 'TRLSA0000', '4309': 'GOFSN0800', '4317': 'MRIZX0001',
+    '4327': 'LISZX0300', '4334': 'GOFSN3000', '4348': 'ORASH0300', '4349': 'ORASH0400', '4352': 'TRLSA0000',
+    '4358': 'MRIZX0001', '4360': 'ZOBSM1000', '4361': 'ZOBSM2000', '4362': 'ZOBST3000', '4368': 'MHOZT0000',
+    '4379': 'KANZX0100', '4382': 'KOZZM2000', '4397': 'PEDZX0002', '4444': 'ROMSS2000', '4461': 'OSTSF6000',
+    '4523': 'ROGSD0500', '4572': 'SKAZB0600', '4573': 'SKAZB1012', '4574': 'SKAZB1602', '4575': 'SKAZB2101',
+    '4578': 'SKAZC0000', '4585': 'KAVRX0011', '4586': 'KAPZX1000', '4598': 'BOTRX0001', '4634': 'SKAZB3000',
+    '4640': 'LIGSS1000', '4643': 'SARZX0001', '4655': 'XKOZZC1000', '4657': 'SKAZB2100', '4739': 'KAVRX0011',
+    '4740': 'TOTZX0001', '4744': 'KANZX0100', '4769': 'PEDZX0002', '4806': 'PNRZX0001', '4841': 'KAVRX0000',
+    '4858': 'BRASH2000', '4859': 'BRASH2600', '4885': 'PEDSB0000', '4936': 'ZOBSM2000', '4938': 'ZOBSM2000',
+    '4960': 'ROMSS3000', '4969': 'SLVX0000', '4979': 'BRAZF1002', '4993': 'YBRAZT1002', '5055': 'LOSDN0800',
+    '5070': 'VENSX0000', '5075': 'ORASH0200', '5108': 'KAVRX0013', '5177': 'NAMZS0010', '5198': 'POLZP0002',
+    '5202': 'OSTSF0302', '5223': 'BRASH0200', '5248': 'JASZE1000', '5249': 'YJASZE0000', '5250': 'YJASZE0600',
+    '5251': 'YJASZE0000', '5272': 'JEGSX0000', '5280': 'OSTSF2401', '5286': 'YTUNZE0100', '5324': 'PAGSG0800',
+    '5359': 'RAKSH0000', '5360': 'KOZZA1000', '5438': 'GOFSS0600', '5441': 'POLSX0005', '5473': 'CRNRX0500',
+    '5482': 'INCRX0023', '5485': 'MZASH5000', '5527': 'SARRX0000', '5589': 'FNDZI0000', '5590': 'YTUNZE0100',
+    '5707': 'KORZM3002', '5739': 'LIGZA0000', '5740': 'PAELLA', '5806': 'NOSZX0002', '5822': 'SDNRX0001',
+    '5875': 'ORASH0300', '5876': 'ORASH0400', '5877': 'ORASH0600', '5878': 'ORASH0800', '5884': 'LOSZX4002',
+    '5890': 'YMECDX0000', '5903': 'BRASH0300', '5905': 'BRASH0400', '5956': 'KPLZN0000', '5965': 'ORASH1000',
+    '5984': 'BRASH0600', '6007': 'BRASH1500', '6024': 'BRASH0800', '6054': 'MECRX0003', '6113': 'MRIZX0001',
+    '6225': 'LISSP0400', '6234': 'BRAZF0003', '6412': 'MSOZA0011', '7025': 'MHOZT0000', '7052': 'MRIZX0001',
+    '9031': 'FNDZI1000',
+}
+
+
 def _norm_naziv(naziv: str) -> str:
     """Enoten zapis naziva za iskanje v _ALEMAR_PREVODI."""
     return " ".join((naziv or "").upper().split())
@@ -2418,7 +2489,7 @@ def _render_analiza(teden: dict, tedni: list):
 
     with st.expander("Vse spremembe cen"):
         st.dataframe(pd.DataFrame([{
-            "Šifra": a.get("sifra", ""), "Artikel": a["naziv_slo"], "Prej €": a["cena_prej"], "Zdaj €": a["cena"],
+            "Šifra": _nasa_sifra(a), "Artikel": a["naziv_slo"], "Prej €": a["cena_prej"], "Zdaj €": a["cena"],
             "EM": a.get("enota", "kg"), "%": a["sprememba"]} for a in sorted(vsi, key=lambda a: (a["sprememba"] is None, a["sprememba"] or 0))]),
             hide_index=True, use_container_width=True)
 
@@ -2790,20 +2861,20 @@ def _xlsx_alemar(kljuc: str, narocilo: dict, po_strankah: bool) -> bytes:
         for stranka, vrste in _po_strankah(narocilo["vrstice"]).items():
             besedilo(ws.cell(r, 1), stranka)
             ws.cell(r, 1).font = Font(bold=True, size=12)
-            vrstica(r + 1, ["Codice", "Descrizione", "Q.tà", "UM", "Note"], krepko, siva)
+            vrstica(r + 1, ["Codice Alemar", "Descrizione", "Q.tà", "UM", "Note"], krepko, siva)
             r += 2
             for v in vrste:
                 vrstica(r, [v["sifra"], v["naziv"], v["kolicina"], _ENOTA_IT.get(v["enota"], v["enota"]), v.get("opomba", "")])
                 r += 1
             r += 1
-        sirine = [10, 62, 10, 8, 30]
+        sirine = [15, 62, 10, 8, 30]
     else:
-        vrstica(r, ["Codice", "Descrizione", "Q.tà totale", "UM", "N. clienti"], krepko, siva)
+        vrstica(r, ["Codice Alemar", "Descrizione", "Q.tà totale", "UM", "N. clienti"], krepko, siva)
         for a in _po_artiklih(narocilo["vrstice"]):
             r += 1
             vrstica(r, [a["sifra"], a["naziv"], a["kolicina"], _ENOTA_IT.get(a["enota"], a["enota"]), len(a["stranke"])])
         ws.freeze_panes = "A5"
-        sirine = [10, 62, 12, 8, 11]
+        sirine = [15, 62, 12, 8, 11]
     for s, w in zip("ABCDE", sirine):
         ws.column_dimensions[s].width = w
     ws.page_setup.orientation = "portrait"
@@ -2819,12 +2890,12 @@ def _tabela_artiklov(vrstice: list, italijansko: bool = False):
     import pandas as pd
     if italijansko:
         return pd.DataFrame([{
-            "Codice": a["sifra"], "Descrizione": a["naziv"], "Q.tà": _fmt_kol(a["kolicina"]),
+            "Codice Alemar": a["sifra"], "Descrizione": a["naziv"], "Q.tà": _fmt_kol(a["kolicina"]),
             "UM": _ENOTA_IT.get(a["enota"], a["enota"]),
             "Clienti": "  ·  ".join(f"{s}: {_fmt_kol(k)}" for s, k in a["stranke"]),
         } for a in _po_artiklih(vrstice)])
     return pd.DataFrame([{
-        "Šifra": a["sifra"], "Artikel": a["naziv_slo"], "Skupaj": _fmt_kol(a["kolicina"]), "EM": a["enota"],
+        "Šifra": _nasa_sifra(a), "Artikel": a["naziv_slo"], "Alemar": a["sifra"], "Skupaj": _fmt_kol(a["kolicina"]), "EM": a["enota"],
         "Karton": f"{_fmt_kol(a['karton'])} {a.get('enota_cenika', a['enota'])}" if a.get("karton") else "",
         "Do kartona": _fmt_kol(_do_kartona(a)) if _do_kartona(a) else "",
         "Stranke": "  ·  ".join(f"{s}: {_fmt_kol(k)}" for s, k in a["stranke"]),
@@ -2918,10 +2989,77 @@ def _artikli_cenika(cenik: dict) -> list:
                   key=lambda a: (a.get("naziv_slo") or a.get("naziv", "")).lower())
 
 
+_NASE_PREDPOMNILNIK = {"kljuc": None, "vse": {}, "mapping": []}
+
+
+def _nase_stanje() -> dict:
+    """Ročni popravki in mappingi prejema; znova se preberejo samo, ko se datoteka spremeni."""
+    def cas(p):
+        return os.path.getmtime(p) if os.path.exists(p) else 0
+    pot = str(_DATA_DIR / "prejem_mappings.json")
+    kljuc = (cas(SIFRANTI_FILE), cas(pot))
+    if _NASE_PREDPOMNILNIK["kljuc"] != kljuc:
+        mapping = []
+        try:
+            for dob, artikli in _beri_json(pot, {}).items():
+                if "ALEMAR" in dob.upper():
+                    mapping += [([b for b in k.upper().split() if len(b) > 2], str(x.get("item_code") or ""), x.get("item_name") or "")
+                                for k, x in artikli.items() if x.get("item_code")]
+        except Exception:
+            mapping = []
+        _NASE_PREDPOMNILNIK.update(kljuc=kljuc, mapping=sorted([m for m in mapping if m[0]], key=lambda m: -len(m[0])),
+                                   vse={**_NASE_SIFRE, **_load_sifranti().get("rocno", {})})
+    return _NASE_PREDPOMNILNIK
+
+
+def _nasa_sifra(a: dict) -> str:
+    """Naša (Minimax) šifra Alemarjevega artikla: ročni popravek → spisek → mapping iz modula Prejem."""
+    s, i = _nase_stanje(), _art_id(a)
+    if i in s["vse"]:
+        return s["vse"][i]
+    ita, sifra = (a.get("naziv") or "").upper(), ""
+    for besede, koda, naziv in s["mapping"]:
+        if all(b in ita for b in besede):
+            v1, v2 = _velikost_naziva(naziv), _velikost_naziva(a.get("naziv_slo") or "")
+            # Splošen ključ (»ORATA GRECIA«) ne sme dati šifre druge velikosti
+            if not (v1 and v2) or abs(sum(v1) / sum(v2) - 1) < 0.1:
+                sifra = koda
+            break
+    s["vse"][i] = sifra
+    return sifra
+
+
 def _oznaka_artikla(a: dict) -> str:
-    """(Alemar šifra) naziv. Artikel brez šifre ima za nazivom italijanskega, da se loči od drugih."""
-    slo, i = a.get("naziv_slo") or a.get("naziv", ""), _art_id(a)
-    return f"({i}) {slo}" if i.isdigit() else f"{slo}  ·  {i}"
+    """(naša šifra) slovenski naziv · italijanski naziv"""
+    slo, ita, nasa = a.get("naziv_slo") or a.get("naziv", ""), a.get("naziv", ""), _nasa_sifra(a)
+    # Enak naziv pri dveh artiklih loči Alemarjeva šifra
+    dvojnik = f"  ·  #{a['sifra']}" if a.get("sifra") and _norm_naziv(ita) not in _ALEMAR_SIFRE else ""
+    return (f"({nasa}) " if nasa else "") + slo + (f"  ·  {ita}" if ita and ita != slo else "") + dvojnik
+
+
+def _render_nase_sifre(cenik: dict):
+    """Pregled in popravek naših šifer pri Alemarjevih artiklih."""
+    import pandas as pd
+    # Vrstni red in tabela ostaneta ista, dokler si v razdelku, da lahko vpisuješ šifro za šifro
+    ed_key = f"ns_ed_{cenik.get('id', '')}"
+    if ed_key not in st.session_state or st.session_state.get("ns_osnova", {}).get("key") != ed_key:
+        vrste = sorted(_artikli_cenika(cenik), key=lambda a: (bool(_nasa_sifra(a)), (a.get("naziv_slo") or "").lower()))
+        st.session_state["ns_osnova"] = {"key": ed_key, "vrste": vrste, "sifre": [_nasa_sifra(a) for a in vrste]}
+    osnova = st.session_state["ns_osnova"]
+    vrste  = osnova["vrste"]
+
+    def shrani():
+        sp = {_art_id(vrste[int(i)]): (r["Naša šifra"] or "").strip().upper()
+              for i, r in st.session_state[ed_key]["edited_rows"].items() if "Naša šifra" in r}
+        _spremeni_sifrante(lambda d: d.setdefault("rocno", {}).update(sp))
+    with st.expander("🔢 Naše šifre"):
+        st.caption(f"Šifro ima {sum(1 for a in vrste if _nasa_sifra(a))} od {len(vrste)} artiklov; tisti brez nje so na vrhu. "
+                   "Klikni v »Naša šifra« in jo vpiši, shrani se sproti in velja tudi za naslednje cenike.")
+        st.data_editor(pd.DataFrame({"Naša šifra": osnova["sifre"], "Artikel": [a.get("naziv_slo", "") for a in vrste],
+                                     "Italijanski naziv": [a.get("naziv", "") for a in vrste], "Alemar šifra": [a.get("sifra", "") for a in vrste]}),
+                       key=ed_key, on_change=shrani, hide_index=True, use_container_width=True,
+                       disabled=["Artikel", "Italijanski naziv", "Alemar šifra"], column_config={
+                           "Artikel": st.column_config.TextColumn(width="large"), "Italijanski naziv": st.column_config.TextColumn(width="large")})
 
 
 def _zadnje_narocilo(zg_stranke: dict, artikli: dict) -> tuple:
@@ -3160,10 +3298,10 @@ def _ujemanje_sporocila(opis: str, artikli: list, kupuje: dict, enota: str = "",
     """(artikel, ocena, ali ga stranka že kupuje, natančna vrsta, [česar v ceniku ni]) ali None.
     Kar stranka napiše (država, velikost, trim, file …), ima prednost pred navado; navada odloča med enakovrednimi."""
     import re
-    # Alemar šifra
+    # Naša ali Alemarjeva šifra
     zetoni = {z.upper() for z in re.findall(r"[A-Za-z0-9]{4,}", opis)}
     for a in artikli:
-        if zetoni & {_art_id(a)}:
+        if zetoni & {_art_id(a), _nasa_sifra(a) or "-"}:
             return a, 100, _art_id(a) in kupuje, True, []
     vrsta, natancno, porabljene = _vrsta_sporocila(opis, {_vrsta(a) for a in artikli} - {""}, priblizno)
     if not vrsta:
@@ -3487,7 +3625,7 @@ def _render_vrstice(kljuc: str, vrstice: list, odprt: bool, cenik: dict):
                                          x.get("enota") or em, *ostalo)
 
     df = pd.DataFrame([{
-        "Označi": False, "Stranka": v["stranka"], "Artikel": oznaka_id.get(v["art_id"]) or _oznaka_artikla({**v, "sifra": v["art_id"]}), "Količina": float(v["kolicina"]),
+        "Označi": False, "Stranka": v["stranka"], "Artikel": oznaka_id.get(v["art_id"]) or _oznaka_artikla(v), "Količina": float(v["kolicina"]),
         "EM": v["enota"], "Opomba": v.get("opomba", ""),
     } for v in osnova])
     imena = sorted({s["naziv"] for s in _load_stranke()} | {v["stranka"] for v in osnova}, key=str.lower)
@@ -4107,6 +4245,9 @@ def _render_alemar_cenik(teden: dict, tedni: list):
     else:
         st.caption("Za naročila se uporabi najnovejši Alemar cenik.")
         _render_izvoz_cenika(teden)
+        _veljaven = _veljavni_cenik(teden, tedni)
+        if _veljaven:
+            _render_nase_sifre(_veljaven)
         for cenik in teden["ceniki_dob"]:
             brez_prev = sum(1 for a in cenik.get("artikli",[]) if not _ima_prevod(a))
             rdeca = " 🔴" if brez_prev > 0 else ""
