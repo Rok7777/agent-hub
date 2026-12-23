@@ -2465,6 +2465,37 @@ def _load_stranke() -> list:
     return sorted(_beri_json(STRANKE_FILE, []), key=lambda s: s["naziv"].lower())
 
 
+# Stranke z več poslovalnicami: v bazi so namesto matične stranke posamezne poslovalnice
+_POSLOVALNICE = {
+    "HIT d.d. Nova Gorica": ["HIT Perla", "HIT Park", "HIT Korona", "SABOTIN", "DRIVE IN", "MOND"],
+}
+
+
+def _maticna(naziv: str) -> str:
+    """»HIT d.d. Nova Gorica (MOND)« → »HIT d.d. Nova Gorica«. Druge stranke vrne nespremenjene."""
+    for m, vse in _POSLOVALNICE.items():
+        if naziv.lower() in {f"{m} ({p})".lower() for p in vse}:
+            return m
+    return naziv
+
+
+def _uredi_poslovalnice():
+    """Matično stranko zamenja s poslovalnicami. Vsako doda enkrat; če jo pozneje izbrišeš, se ne vrne."""
+    dodane = set(_load_sifranti().get("poslovalnice", []))
+    stranke, nove = _load_stranke(), []
+    for m, vse in _POSLOVALNICE.items():
+        stara = next((x for x in stranke if x["naziv"].lower() == m.lower()), None)
+        for p in vse:
+            naziv = f"{m} ({p})"
+            if naziv not in dodane or stara:
+                nove.append({**(stara or {"kraj": "Nova Gorica"}), "naziv": naziv})
+        if stara:
+            stranke.remove(stara)
+    if nove:
+        _save_stranke(stranke + nove)
+        _spremeni_sifrante(lambda d: d.update(poslovalnice=sorted(dodane | {x["naziv"] for x in nove})))
+
+
 def _save_stranke(stranke: list) -> list:
     """Shrani bazo strank brez praznih in podvojenih nazivov."""
     videni, cisti = set(), []
@@ -3535,7 +3566,7 @@ def _stranke_iz_datoteke(vsebina: bytes, ime: str) -> list:
     stranke, videni = [], set()
     for _, r in df.iterrows():
         naziv = " ".join(str(r[s_naziv]).split())
-        if not naziv or naziv.lower() in videni or (s_upo is not None and str(r[s_upo]).strip().upper() == "N"):
+        if not naziv or naziv.lower() in videni or naziv.lower() in {m.lower() for m in _POSLOVALNICE} or (s_upo is not None and str(r[s_upo]).strip().upper() == "N"):
             continue
         videni.add(naziv.lower())
         stranke.append({"naziv": naziv, "kraj": " ".join(str(r[s_kraj]).split()) if s_kraj is not None else "",
@@ -3947,7 +3978,7 @@ def _render_dobavnice(teden: dict, tedni: list):
         vrste = p["vrstice"]
         if any(v.get("stranka") for v in vrste):
             # Zbirni izpis z več strankami: vzemi samo izbrano
-            vrste = [v for v in vrste if v.get("stranka", "").lower() == stranka.lower()]
+            vrste = [v for v in vrste if v.get("stranka", "").lower() in (stranka.lower(), _maticna(stranka).lower())]
         if not vrste:
             st.warning(f"V »{f.name}« ni najdenih artiklov" + (" za to stranko." if p["vrstice"] else
                        ". Če je skenirana slika, besedila ni mogoče prebrati." if f.name.lower().endswith(".pdf") and len(p["besedilo"]) < 50 else "."))
@@ -4264,6 +4295,7 @@ def render():
                 art["podsklop"] = _dolocii_podsklop(art)
                 _dopolni_sifro(art)
     _osvezi_iz_minimaxa()
+    _uredi_poslovalnice()
 
     veljavni = _veljavni_cenik(teden, tedni)
     opis = f"Alemar cenik {_fmt_datum(veljavni.get('datum','')) or '—'}, {len(veljavni.get('artikli',[]))} artiklov" if veljavni else "ni cenika"
