@@ -1903,17 +1903,35 @@ def _narocilo_dneva(kljuc: str) -> dict:
     return {"status": "odprto", "verzija": 0, "potrjeno_ob": "", "spremenjeno": "", "vrstice": [], **n}
 
 
-def _spremeni_narocilo(kljuc: str, sprememba) -> tuple:
+def _spremeni_narocilo(kljuc: str, sprememba, belezi: bool = True) -> tuple:
     """Pod zaklepom prebere, spremeni in shrani naročilo dneva. sprememba(n) → (uspeh, sporočilo)."""
     with _NAROCILA_ZAKLEP:
         vsa = _beri_json(NAROCILA_FILE, {})
         n = {"status": "odprto", "verzija": 0, "potrjeno_ob": "", "spremenjeno": "", "vrstice": [], **vsa.get(kljuc, {})}
+        prej = json.loads(json.dumps(n["vrstice"]))
         ok, sporocilo = sprememba(n)
         if ok:
+            if belezi and n["vrstice"] != prej:
+                # Zadnjih 15 stanj za »Razveljavi«
+                n["prej"] = (n.get("prej") or [])[-14:] + [{"id": str(uuid.uuid4())[:8], "opis": sporocilo, "vrstice": prej}]
             n["spremenjeno"] = _zdaj()
             vsa[kljuc] = n
             _pisi_json(NAROCILA_FILE, vsa)
         return ok, sporocilo
+
+
+def _razveljavi(kljuc: str, id_spremembe: str) -> tuple:
+    """Vrne stanje pred zadnjo spremembo. Če je kdo vmes naredil novo, ne naredi nič."""
+    def sprememba(n):
+        prej = n.get("prej") or []
+        if n["status"] != "odprto":
+            return False, "Dan je zaključen."
+        if not prej or prej[-1]["id"] != id_spremembe:
+            return False, "Naročilo se je vmes spremenilo. Preveri in poskusi znova."
+        zadnja = prej.pop()
+        n["vrstice"] = zadnja["vrstice"]
+        return True, f"Razveljavljeno: {zadnja['opis']}"
+    return _spremeni_narocilo(kljuc, sprememba, belezi=False)
 
 
 def _art_id(art: dict) -> str:
@@ -1922,6 +1940,37 @@ def _art_id(art: dict) -> str:
 
 def _fmt_kol(k) -> str:
     return f"{float(k or 0):.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def _polja_artikla(art: dict) -> dict:
+    return {"art_id": _art_id(art), "sifra": art.get("sifra", ""), "naziv": art.get("naziv", ""),
+            "naziv_slo": art.get("naziv_slo") or art.get("naziv", ""), "enota": art.get("enota") or "kg",
+            "karton": float(art.get("karton") or 0), "cena": float(art.get("cena") or 0)}
+
+
+def _nova_vrstica(stranka: str, art: dict, kolicina: float, opomba: str = "") -> dict:
+    return {"id": str(uuid.uuid4())[:8], "stranka": stranka, **_polja_artikla(art),
+            "kolicina": round(float(kolicina), 3), "opomba": opomba or "", "cas": _zdaj()}
+
+
+def _vnesi_vec(kljuc: str, stranka: str, postavke: list, nastavi: bool = False) -> tuple:
+    """postavke = [(artikel, količina, opomba)]. Privzeto prišteje; nastavi=True količino zamenja (0 = odstrani)."""
+    def sprememba(n):
+        if n["status"] != "odprto":
+            return False, "Dan je zaključen. Za spremembe ga najprej ponovno odpri."
+        for art, kolicina, opomba in postavke:
+            kol = float(kolicina or 0)
+            v = next((x for x in n["vrstice"] if x["stranka"] == stranka and x["art_id"] == _art_id(art)), None)
+            if v and nastavi and kol <= 0:
+                n["vrstice"].remove(v)
+            elif v:
+                v["kolicina"] = round(kol if nastavi else float(v["kolicina"]) + kol, 3)
+            elif kol > 0:
+                n["vrstice"].append(_nova_vrstica(stranka, art, kol, opomba))
+        a, k, _ = postavke[0]
+        opis = f"{a.get('naziv_slo') or a.get('naziv', '')} — {_fmt_kol(k)} {a.get('enota', 'kg')}" if len(postavke) == 1 else f"vnesenih artiklov: {len(postavke)}"
+        return True, f"{stranka}: {opis}"
+    return _spremeni_narocilo(kljuc, sprememba) if postavke else (False, "Ni vrstic za vnos.")
 
 
 def _dodaj_vrstico(kljuc: str, stranka: str, art: dict, kolicina: float, opomba: str = "") -> tuple:
@@ -1938,26 +1987,21 @@ def _dodaj_vrstico(kljuc: str, stranka: str, art: dict, kolicina: float, opomba:
                 if opomba:
                     v["opomba"] = "; ".join(x for x in (v.get("opomba", ""), opomba) if x)
                 return True, f"{stranka}: {v['naziv_slo']} — skupaj zdaj {_fmt_kol(v['kolicina'])} {enota}"
-        n["vrstice"].append({
-            "id": str(uuid.uuid4())[:8], "stranka": stranka, "art_id": _art_id(art),
-            "sifra": art.get("sifra", ""), "naziv": art.get("naziv", ""),
-            "naziv_slo": art.get("naziv_slo") or art.get("naziv", ""),
-            "enota": enota, "karton": float(art.get("karton") or 0),
-            "cena": float(art.get("cena") or 0),
-            "kolicina": round(float(kolicina), 3), "opomba": opomba or "", "cas": _zdaj(),
-        })
+        n["vrstice"].append(_nova_vrstica(stranka, art, kolicina, opomba))
         return True, f"{stranka}: {art.get('naziv_slo') or art.get('naziv','')} — {_fmt_kol(kolicina)} {enota}"
     return _spremeni_narocilo(kljuc, sprememba)
 
 
-def _popravi_vrstice(kljuc: str, spremembe: dict) -> tuple:
-    """spremembe = {id vrstice: {"kolicina":…, "stranka":…, "opomba":…, "brisi": True}}"""
+def _popravi_vrstice(kljuc: str, spremembe: dict, opis: str = "") -> tuple:
+    """spremembe = {id vrstice: {"kolicina":…, "stranka":…, "opomba":…, "art": artikel, "brisi": True}}"""
     def sprememba(n):
         if n["status"] != "odprto":
             return False, "Dan je zaključen."
-        nove = []
+        nove, opisi = [], []
         for v in n["vrstice"]:
             s = spremembe.get(v["id"], {})
+            if s:
+                opisi.append(("izbrisano: " if s.get("brisi") else "popravljeno: ") + f"{v['stranka']}, {v['naziv_slo']} {_fmt_kol(v['kolicina'])} {v['enota']}")
             if s.get("brisi"):
                 continue
             if "kolicina" in s:
@@ -1967,6 +2011,8 @@ def _popravi_vrstice(kljuc: str, spremembe: dict) -> tuple:
                 v["kolicina"] = round(kol, 3)
             if s.get("stranka"):
                 v["stranka"] = s["stranka"]
+            if s.get("art"):
+                v.update(_polja_artikla(s["art"]))
             if "opomba" in s:
                 v["opomba"] = s["opomba"] or ""
             # Po zamenjavi stranke združi z njeno obstoječo vrstico
@@ -1977,7 +2023,9 @@ def _popravi_vrstice(kljuc: str, spremembe: dict) -> tuple:
             else:
                 nove.append(v)
         n["vrstice"] = nove
-        return True, "Popravljeno."
+        if not opisi:
+            return False, "Vrstice ni več, nekdo jo je vmes izbrisal ali združil."
+        return True, opis or (opisi[0] if len(opisi) == 1 else f"spremenjenih vrstic: {len(opisi)}")
     return _spremeni_narocilo(kljuc, sprememba)
 
 
@@ -1990,6 +2038,7 @@ def _zakljuci_dan(kljuc: str) -> tuple:
         if not n["vrstice"]:
             return False, "Ni naročil."
         prvic.append(n["verzija"] == 0)
+        n.pop("prej", None)
         n.update(status="potrjeno", verzija=n["verzija"] + 1, potrjeno_ob=_zdaj())
         return True, "Dan je zaključen, dokumenta za Alemar sta pripravljena."
     ok, sporocilo = _spremeni_narocilo(kljuc, sprememba)
@@ -2148,10 +2197,14 @@ def _render_narocilo(teden: dict, tedni: list):
     if not vrstice:
         if odprt and cenik:
             st.caption("Za ta dan še ni naročil.")
+        prej = n.get("prej") or []
+        if odprt and prej and st.button(f"↶ Razveljavi ({prej[-1]['opis']})", key="nar_undo_prazno"):
+            st.session_state["nar_sporocilo"] = _razveljavi(kljuc, prej[-1]["id"])
+            st.rerun()
         return
 
     st.markdown(f"**Stranke: {len(_po_strankah(vrstice))}  ·  Artikli: {len(_po_artiklih(vrstice))}  ·  Vrstice: {len(vrstice)}**")
-    pogled = st.radio("Pogled", ["Skupaj po artiklih", "Po strankah"], horizontal=True,
+    pogled = st.radio("Pogled", ["✏️ Po strankah (urejanje)", "Skupaj po artiklih"], horizontal=True,
                       key=f"nar_pogled_{kljuc}", label_visibility="collapsed")
     if pogled == "Skupaj po artiklih":
         st.dataframe(_tabela_artiklov(vrstice), hide_index=True, use_container_width=True, column_config={
@@ -2159,10 +2212,13 @@ def _render_narocilo(teden: dict, tedni: list):
             "Stranke": st.column_config.TextColumn(width="large"),
         })
     else:
-        _render_vrstice(kljuc, vrstice, odprt)
+        _render_vrstice(kljuc, vrstice, odprt, cenik)
 
     if odprt:
         st.divider()
+        opozorila = _preveri_narocilo(kljuc, vrstice, cenik)
+        if opozorila:
+            st.warning("**Preveri pred zaključkom**\n\n" + "\n".join(f"- {o}" for o in opozorila))
         if st.button("✅ Zaključi dan in pripravi dokumenta za Alemar", type="primary",
                      use_container_width=True, key=f"zakljuci_{kljuc}"):
             st.session_state["nar_sporocilo"] = _zakljuci_dan(kljuc)
@@ -2185,25 +2241,279 @@ def _fokus(polje: str, zaporedna: int):
         pass
 
 
-def _render_vnos(kljuc: str, cenik: dict):
-    artikli = sorted([a for a in cenik.get("artikli", []) if float(a.get("cena") or 0) > 0],
-                     key=lambda a: (a.get("naziv_slo") or a.get("naziv", "")).lower())
-    stranke = [s["naziv"] for s in _load_stranke()]
+def _artikli_cenika(cenik: dict) -> list:
+    return sorted([a for a in (cenik or {}).get("artikli", []) if float(a.get("cena") or 0) > 0],
+                  key=lambda a: (a.get("naziv_slo") or a.get("naziv", "")).lower())
 
-    g1, g2 = st.columns([5, 1.4])
-    ostane = g1.radio("Po dodajanju ostane izbrano", ["Stranka", "Artikel"], horizontal=True, key="nar_ostane",
-                      help="Stranka: ena stranka naroča več artiklov. Artikel: več strank naroča isti artikel.")
+
+def _oznaka_artikla(a: dict) -> str:
+    return f"{a.get('naziv_slo') or a.get('naziv', '')}  ·  {_art_id(a)}"
+
+
+def _zadnje_narocilo(zg_stranke: dict, artikli: dict) -> tuple:
+    """(datum, {art_id: količina}) zadnjega dne, ko je stranka kupovala. Samo artikli v ceniku in v enoti cenika."""
+    dnevi = sorted({d for z in zg_stranke.values() for d in z["po_dnevih"]}, reverse=True)
+    for dan in dnevi:
+        kol = {}
+        for i, z in zg_stranke.items():
+            if i in artikli:
+                k = z["po_dnevih"].get(dan, {}).get(artikli[i].get("enota", "kg"), 0)
+                if k > 0:
+                    kol[i] = k
+        if kol:
+            return dan, kol
+    return "", {}
+
+
+def _render_obicajno(kljuc: str, cenik: dict, stranke: list):
+    """Vsi artikli, ki jih stranka kupuje, na enem mestu: vpišeš samo količine, shrani se sproti."""
+    import pandas as pd
+    stranka = st.selectbox("Stranka", stranke, index=None, placeholder="tipkaj …", key="hit_stranka")
+    if not stranka:
+        return
+    po_id = {_art_id(a): a for a in _artikli_cenika(cenik)}
+    zg    = _kaj_narocajo(izpusti=kljuc).get(stranka, {})
+    danes = {v["art_id"]: float(v["kolicina"]) for v in _narocilo_dneva(kljuc)["vrstice"] if v["stranka"] == stranka}
+    ids   = sorted([i for i in zg if i in po_id], key=lambda i: (-zg[i]["krat"], po_id[i].get("naziv_slo", "")))
+    ids  += [i for i in danes if i in po_id and i not in zg]
+    if not ids:
+        st.info(f"Za {stranka} še ni znano, kaj kupuje. Uvozi dobavnice v razdelku »Stranke in dobavnice« ali vnesi prvo naročilo posamezno.")
+        return
+    dan_z, zadnje = _zadnje_narocilo(zg, po_id)
+
+    # Tabela ostane ista, dokler naročila ne spremeni kdo drug, zato kazalec med tipkanjem ne skoči stran
+    stanje = st.session_state.get("hit_stanje")
+    if not stanje or stanje["za"] != (kljuc, stranka, cenik.get("id")) or stanje["pricakovano"] != danes:
+        stanje = {"za": (kljuc, stranka, cenik.get("id")), "ids": ids, "osnova": dict(danes), "pricakovano": dict(danes),
+                  "ver": st.session_state.get("hit_ver", 0) + 1}
+        st.session_state["hit_ver"] = stanje["ver"]
+        st.session_state["hit_stanje"] = stanje
+    ids, ed_key = stanje["ids"], f"hit_ed_{stanje['ver']}"
+
+    def shrani():
+        s, postavke = st.session_state["hit_stanje"], []
+        vpisano = {s["ids"][int(i)]: float(r.get("Danes") or 0)
+                   for i, r in st.session_state[ed_key].get("edited_rows", {}).items() if "Danes" in r}
+        for i, k in vpisano.items():
+            if k != s["pricakovano"].get(i, 0):
+                postavke.append((po_id[i], k, None))
+        if postavke:
+            ok, sporocilo = _vnesi_vec(kljuc, stranka, postavke, nastavi=True)
+            if ok:
+                for a, k, _ in postavke:
+                    if k > 0:
+                        s["pricakovano"][_art_id(a)] = round(k, 3)
+                    else:
+                        s["pricakovano"].pop(_art_id(a), None)
+            else:
+                st.session_state["nar_sporocilo"] = (ok, sporocilo)
+
+    manjka = {i: k for i, k in zadnje.items() if i not in danes}
+    if manjka and st.button(f"↺ Enako kot {_fmt_datum(dan_z)} ({len(manjka)} artiklov)", key="hit_kopiraj",
+                            help="Doda artikle zadnjega naročila, ki jih danes še ni. Količine lahko nato popraviš."):
+        st.session_state["nar_sporocilo"] = _vnesi_vec(kljuc, stranka, [(po_id[i], k, None) for i, k in manjka.items()], nastavi=True)
+        st.rerun()
+    df = pd.DataFrame([{
+        "Danes": stanje["osnova"].get(i), "EM": po_id[i].get("enota", "kg"),
+        "Artikel": po_id[i].get("naziv_slo") or po_id[i].get("naziv", ""),
+        "Zadnjič": _fmt_kol(zadnje[i]) if i in zadnje else "",
+        "Krat": zg[i]["krat"] if i in zg else 0, "Cena €": float(po_id[i]["cena"]),
+    } for i in ids])
+    df["Danes"] = df["Danes"].astype("float64")
+    st.caption("Vpiši količino in pritisni Enter, shrani se sproti. Prazno ali 0 artikel odstrani.")
+    st.data_editor(df, key=ed_key, on_change=shrani, hide_index=True, use_container_width=True,
+                   disabled=["EM", "Artikel", "Zadnjič", "Krat", "Cena €"], column_config={
+                       "Danes": st.column_config.NumberColumn(min_value=0.0, format="%g"),
+                       "EM": st.column_config.TextColumn(width="small"),
+                       "Artikel": st.column_config.TextColumn(width="large"),
+                       "Zadnjič": st.column_config.TextColumn(width="small", help=f"Količina {_fmt_datum(dan_z)}" if dan_z else None),
+                       "Krat": st.column_config.NumberColumn(width="small", help="Kolikokrat v zadnjih 180 dneh"),
+                       "Cena €": st.column_config.NumberColumn(format="%.2f", width="small")})
+
+
+# Sporočila strank: "5 kg brancin 400/600", "orade 3kg", "2 kartona lignjev" …
+
+_KAR = str.maketrans("čšžćđ", "cszcd")
+_SPOR_SOPOMENKE = {"gamber": "KOZICE", "skamp": "ŠKAMPI", "ligenj": "LIGNJI", "kalamar": "LIGNJI", "sardin": "SARDELE", "trsk": "POLENOVKA",
+                   "bakal": "POLENOVKA", "pokrovac": "JAKOBOVA POKROVAČA", "kapesant": "JAKOBOVA POKROVAČA", "vongol": "KOČICE",
+                   "pedoc": "KLAPAVICE", "dagnj": "KLAPAVICE", "korbel": "GRBA", "tuna": "TUN", "hobotnic": "HOBOTNICA"}
+
+
+def _koren(beseda: str) -> str:
+    """Grob koren besede: brez šumnikov in sklonskih končnic (brancina → brancin, lignjev → lignj)."""
+    import re
+    b = beseda.lower().translate(_KAR)
+    k = re.sub(r"(ega|imi|ami|ov|ev|em|om|ih|a|e|i|o|u)$", "", b)
+    return k if len(k) >= 3 else b
+
+
+def _vrsta_sporocila(besedilo: str, vrste: set) -> str:
+    """Znana vrsta kjerkoli v sporočilu, v katerem koli sklonu. Zmaga najdaljša."""
+    import re
+    koreni = [_koren(b) for b in re.findall(r"[a-zčšžćđ]+", besedilo.lower())]
+    naj = ("", 0)
+    for v in vrste:
+        kv = [_koren(b) for b in v.split()]
+        if len(kv) > naj[1] and any(koreni[i:i + len(kv)] == kv for i in range(len(koreni))):
+            naj = (v, len(kv))
+    if naj[0]:
+        return naj[0]
+    return next((_SPOR_SOPOMENKE[k] for k in koreni if _SPOR_SOPOMENKE.get(k) in vrste), "")
+
+
+def _razclani_sporocilo(besedilo: str) -> list:
+    """Sporočilo → [{"besedilo", "opis", "kolicina", "enota"}]; enota "" = ni navedena, "karton" = kartoni."""
+    import re
+    deli = []
+    for d in re.split(r"\n|;|,\s+(?=\d+(?:[.,]\d+)?\s*(?:x|kg|kil|kos|kom|pak|kart)?\b)|\s\+\s", besedilo):
+        d = re.sub(r"^\[?\d{1,2}[:.]\d{2}.*?\]\s*[^:]{0,40}:\s*", "", d.strip(" \t-•*·,"))   # glava WhatsApp kopije
+        if not d:
+            continue
+        # "brancin 400-600, 5 kg" se je razdelil: sama količina spada k prejšnjemu delu
+        if deli and re.fullmatch(r"\d+(?:[.,]\d+)?\s*(?:x|kg|kil\w*|kos\w*|kom\w*|pak\w*|kart\w*)?\.?", d, re.I) and not re.search(r"\d\s*(kg|kil|kos|kom|pak|kart)", deli[-1], re.I):
+            deli[-1] += ", " + d
+        else:
+            deli.append(d)
+    st_, r = r"(?<![\d.,/-])(\d+(?:[.,]\d+)?)", []
+    for d in deli:
+        t = re.sub(r"\bpol\s+(kg|kil\w*)", "0,5 kg", d, flags=re.I)
+        m, enota = re.search(st_ + r"\s*(kg|kil\w*|kos\w*|kom\w*|pak\w*|kart\w*|škatl\w*|skatl\w*)\b(?!\s*\+)", t, re.I), ""
+        if m:
+            e = m[2].lower()
+            enota = "kg" if e.startswith(("kg", "kil")) else "kos" if e.startswith("ko") else "pak." if e.startswith("pak") else "karton"
+        else:
+            # Brez enote: število na začetku ali na koncu, ki ni velikost ribe
+            m = re.match(r"\s*(\d{1,3}(?:[.,]\d+)?)\s*x?\s+(?=[^\W\d])", t) or re.search(r"(?<=[^\W\d])\s*[:x=]?\s+(\d{1,2}(?:[.,]\d+)?)\s*x?\s*$", t)
+        kol  = float(m[1].replace(",", ".")) if m else None
+        opis = (t[:m.start()] + " " + t[m.end():]) if m else t
+        opis = " ".join(opis.strip(" ,.:-").split())
+        r.append({"besedilo": d, "opis": opis, "kolicina": kol, "enota": enota})
+    return r
+
+
+def _ujemanje_sporocila(opis: str, artikli: list, kupuje: dict, enota: str = ""):
+    """Najboljši artikel za opis iz sporočila; med podobnimi ima prednost tisti, ki ga stranka že kupuje."""
+    vrsta = _vrsta_sporocila(opis, {_vrsta(a) for a in artikli} - {""})
+    if not vrsta:
+        return None
+    o = opis.lower()
+    for koren, oblika in (("ocisc", "očišč"), ("filet", "file"), ("rezin", "rezine"), ("kuhan", "kuhan"), ("dimlj", "dimljen"), ("repk", "repki")):
+        if koren in o.translate(_KAR):
+            o += " " + oblika
+    kand = _ujemanja_artikla(f"{vrsta}, {o}", artikli, 60, prosto=True)
+    if not kand:
+        return None
+    velikost = _velikost_naziva(o)
+
+    def tocke(x):
+        t, a = x[0], x[1]
+        if enota and enota == a.get("enota", "kg"):
+            t += 8
+        k = _znacilnosti(a["naziv_slo"])
+        # Navada ne sme preglasiti tega, kar stranka izrecno napiše (druga velikost, file)
+        ista_vel = not velikost or (k["velikost"] and abs(sum(velikost) / sum(k["velikost"]) - 1) < 0.15)
+        if _art_id(a) in kupuje and ista_vel and ("file" not in o or "file" in k["oblika"]):
+            t += 20 + min(kupuje[_art_id(a)]["krat"], 10)
+        return t
+    naj = max(kand, key=tocke)
+    return naj[1], naj[0], _art_id(naj[1]) in kupuje
+
+
+def _render_sporocilo(kljuc: str, cenik: dict, stranke: list):
+    """Prilepljeno sporočilo stranke → predlog vrstic → potrditev."""
+    import hashlib
+    import pandas as pd
+    ver = st.session_state.get("spor_ver", 0)
+    c1, c2 = st.columns([1, 2])
+    stranka  = c1.selectbox("Stranka", stranke, index=None, placeholder="tipkaj …", key="spor_stranka")
+    besedilo = c2.text_area("Sporočilo stranke (WhatsApp, SMS, e-pošta)", key=f"spor_txt_{ver}", height=130,
+                            placeholder="5 kg brancin 400-600\norade 3 kg\n2 kartona lignjev")
+    if not stranka or not besedilo.strip():
+        return
+    artikli   = [{**a, "naziv_slo": a.get("naziv_slo") or a.get("naziv", ""), "cena": float(a["cena"])} for a in _artikli_cenika(cenik)]
+    po_id     = {_art_id(a): a for a in artikli}
+    oznaka    = lambda a: f"{_oznaka_artikla(a)}  ·  {a.get('enota', 'kg')}"
+    iz_oznake = {oznaka(a): a for a in artikli}
+    kupuje    = _kaj_narocajo().get(stranka, {})
+    znano     = _load_dobavnice().get("sporocila", {}).get(stranka, {})
+    vrstice, preskoceno = [], []
+    for d in _razclani_sporocilo(besedilo):
+        k = _norm_naziv(d["opis"])
+        if znano.get(k) in po_id:
+            art, ocena = po_id[znano[k]], "shranjeno"
+        else:
+            u = _ujemanje_sporocila(d["opis"], artikli, kupuje, d["enota"])
+            if not u and not (d["kolicina"] and d["enota"]):
+                preskoceno.append(d["besedilo"])     # pozdrav, podpis …
+                continue
+            art, ocena = (u[0], ("kupuje" if u[2] else f"{u[1]} %")) if u else (None, "?")
+        kol = d["kolicina"]
+        if art and kol and d["enota"] == "karton":
+            kol = round(kol * float(art["karton"]), 3) if float(art.get("karton") or 0) > 0 else None
+        elif art and d["enota"] and d["enota"] != art.get("enota", "kg"):
+            kol = None      # stranka naroča v kosih, artikel je v kg: količino vpiše človek
+        vrstice.append({"Sporočilo": d["besedilo"], "Alemar artikel": oznaka(art) if art else None,
+                        "Količina": kol, "Ujemanje": ocena + ("" if d["enota"] or not kol else ", enota?"), "_k": k})
+    if preskoceno:
+        st.caption("Prezrto: " + "  ·  ".join(preskoceno[:8]))
+    if not vrstice:
+        st.info("V sporočilu ni prepoznanih artiklov.")
+        return
+    df = pd.DataFrame(vrstice)
+    df["Količina"] = df["Količina"].astype("float64")
+    podpis = hashlib.sha256(f"{stranka}|{besedilo}|{cenik.get('id')}".encode()).hexdigest()[:10]
+    ur = st.data_editor(df.drop(columns="_k"), key=f"spor_ed_{podpis}", hide_index=True, use_container_width=True,
+                        disabled=["Sporočilo", "Ujemanje"], column_config={
+                            "Sporočilo": st.column_config.TextColumn(width="medium"),
+                            "Alemar artikel": st.column_config.SelectboxColumn(options=list(iz_oznake), width="large"),
+                            "Količina": st.column_config.NumberColumn(min_value=0.0, format="%g", width="small"),
+                            "Ujemanje": st.column_config.TextColumn(width="small")})
+    postavke, nepopolne, nauci = [], [], {}
+    for v, r in zip(vrstice, ur.to_dict("records")):
+        art, kol = iz_oznake.get(r["Alemar artikel"]), r["Količina"]
+        if art and kol == kol and (kol or 0) > 0:
+            postavke.append((art, float(kol), None))
+            nauci[v["_k"]] = _art_id(art)
+        else:
+            nepopolne.append(v["Sporočilo"])
+    if nepopolne:
+        st.warning("Brez artikla ali količine, ne bo dodano: " + "  ·  ".join(nepopolne))
+    if postavke and st.button(f"Dodaj {len(postavke)} vrstic za {stranka}", type="primary", key="spor_dodaj"):
+        ok, sporocilo = _vnesi_vec(kljuc, stranka, postavke)
+        if ok:
+            _spremeni_dobavnice(lambda d: d.setdefault("sporocila", {}).setdefault(stranka, {}).update(nauci))
+            st.session_state["spor_ver"] = ver + 1
+        st.session_state["nar_sporocilo"] = (ok, sporocilo)
+        st.rerun()
+
+
+def _render_vnos(kljuc: str, cenik: dict):
+    stranke = [s["naziv"] for s in _load_stranke()]
+    g1, g2 = st.columns([5, 1.4], vertical_alignment="bottom")
+    nacin = g1.radio("Način vnosa", ["Posamezno", "Običajno naročilo stranke", "Prilepi sporočilo"], horizontal=True,
+                     key="nar_nacin", label_visibility="collapsed")
     with g2.popover("➕ Nova stranka", use_container_width=True):
         with st.form("nova_stranka", clear_on_submit=True):
             ns = st.text_input("Naziv stranke")
             nk = st.text_input("Kraj")
+            nt = st.text_input("Telefon")
             if st.form_submit_button("Dodaj stranko") and ns.strip():
-                _save_stranke(_load_stranke() + [{"naziv": ns, "kraj": nk}])
+                _save_stranke(_load_stranke() + [{"naziv": ns, "kraj": nk, "telefon": nt}])
                 st.rerun()
     if not stranke:
         st.info("Baza strank je prazna. Dodaj stranko tukaj ali jih uvozi v razdelku »Stranke in dobavnice«.")
-        return
+    elif nacin == "Posamezno":
+        _render_posamezno(kljuc, cenik, stranke)
+    elif nacin == "Prilepi sporočilo":
+        _render_sporocilo(kljuc, cenik, stranke)
+    else:
+        _render_obicajno(kljuc, cenik, stranke)
 
+
+def _render_posamezno(kljuc: str, cenik: dict, stranke: list):
+    artikli = _artikli_cenika(cenik)
+    ostane = st.radio("Po dodajanju ostane izbrano", ["Stranka", "Artikel"], horizontal=True, key="nar_ostane",
+                      help="Stranka: ena stranka naroča več artiklov. Artikel: več strank naroča isti artikel.")
     nS, nA, nK = (st.session_state.get(k, 0) for k in ("nar_nS", "nar_nA", "nar_nK"))
 
     def oznaka(i):
@@ -2232,45 +2542,118 @@ def _render_vnos(kljuc: str, cenik: dict):
     _fokus(st.session_state.get("nar_fokus", "Stranka"), nK)
 
 
-def _spremembe_iz_urejevalnika(vrstice: list, stanje: dict) -> dict:
-    """Pretvori edited_rows iz st.data_editor v spremembe po ID vrstice."""
-    polja = {"Stranka": "stranka", "Količina": "kolicina", "Opomba": "opomba", "🗑": "brisi"}
-    return {vrstice[int(i)]["id"]: {polja[k]: v for k, v in sp.items() if k in polja}
-            for i, sp in (stanje or {}).get("edited_rows", {}).items() if int(i) < len(vrstice)}
-
-
-def _render_vrstice(kljuc: str, vrstice: list, odprt: bool):
+def _render_vrstice(kljuc: str, vrstice: list, odprt: bool, cenik: dict):
     import pandas as pd
-    urejene = [v for vs in _po_strankah(vrstice).values() for v in vs]
-    df = pd.DataFrame([{
-        "Stranka": v["stranka"], "Artikel": v["naziv_slo"], "Količina": float(v["kolicina"]),
-        "EM": v["enota"], "Opomba": v.get("opomba", ""), "🗑": False,
-    } for v in urejene])
     if not odprt:
-        st.dataframe(df.drop(columns="🗑"), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame([{"Stranka": v["stranka"], "Artikel": v["naziv_slo"], "Količina": _fmt_kol(v["kolicina"]),
+                                    "EM": v["enota"], "Opomba": v.get("opomba", "")}
+                                   for vs in _po_strankah(vrstice).values() for v in vs]), hide_index=True, use_container_width=True)
         return
-    ver = st.session_state.get("nar_ur_ver", 0)
-    # Podpis vsebine v ključu: če kdo drug vmes spremeni naročilo, popravek ne zadene napačne vrstice
-    podpis = abs(hash(tuple((v["id"], v["kolicina"], v["stranka"]) for v in urejene)))
-    ed_key = f"nar_ur_{kljuc}_{ver}_{podpis}"
+    VSE = "Vse stranke"
+    narocniki = list(_po_strankah(vrstice))
+    c = st.columns([2.4, 1.3, 1.3, 1.6], vertical_alignment="bottom")
+    if st.session_state.get("nar_filter") not in [VSE] + narocniki:
+        st.session_state["nar_filter"] = VSE
+    izbrana = c[0].selectbox("Pokaži", [VSE] + narocniki, key="nar_filter")
+    if izbrana != VSE:
+        njene = _po_strankah(vrstice)[izbrana]
+        with c[1].popover("💬 Potrdilo", use_container_width=True):
+            besedilo = (f"Pozdravljeni,\npotrjujemo naročilo za {_oznaka_kljuca(kljuc)}:\n"
+                        + "\n".join(f"• {v['naziv_slo']} — {_fmt_kol(v['kolicina'])} {v['enota']}"
+                                    + (f" ({v['opomba']})" if v.get("opomba") else "") for v in njene) + "\n\nOltre Con")
+            st.code(besedilo, language=None, wrap_lines=True)
+            tel = _wa_stevilka(next((s.get("telefon", "") for s in _load_stranke() if s["naziv"] == izbrana), ""))
+            if tel:
+                from urllib.parse import quote
+                st.link_button("Odpri v WhatsApp", f"https://wa.me/{tel}?text={quote(besedilo)}")
+        if c[2].button("🗑 Vse vrstice", key="nar_brisi_str", use_container_width=True, help=f"Izbriše celotno naročilo: {izbrana}"):
+            ok, _ = _popravi_vrstice(kljuc, {v["id"]: {"brisi": True} for v in njene}, f"izbrisano naročilo: {izbrana}")
+            st.session_state["nar_sporocilo"] = (ok, f"Naročilo stranke {izbrana} je izbrisano. Povrneš ga z »Razveljavi«.")
+            st.rerun()
+    prej = _narocilo_dneva(kljuc).get("prej") or []
+    if prej and c[3].button("↶ Razveljavi", key="nar_undo", use_container_width=True, help=f"Zadnja sprememba: {prej[-1]['opis']}"):
+        st.session_state["nar_sporocilo"] = _razveljavi(kljuc, prej[-1]["id"])
+        st.rerun()
+
+    urejene = [v for s, vs in _po_strankah(vrstice).items() for v in vs if izbrana in (VSE, s)]
+    dejansko = {v["id"]: (float(v["kolicina"]), v.get("opomba", ""), v["stranka"], v["art_id"]) for v in urejene}
+    # Popravek količine ali opombe ne sestavi tabele na novo, zato lahko popravljaš vrstico za vrstico brez miške
+    stanje = st.session_state.get("ur_stanje")
+    if not stanje or stanje["za"] != (kljuc, izbrana) or stanje["pricakovano"] != dejansko:
+        stanje = {"za": (kljuc, izbrana), "vrstice": [dict(v) for v in urejene], "pricakovano": dict(dejansko), "narejeno": {},
+                  "ver": st.session_state.get("ur_ver", 0) + 1}
+        st.session_state["ur_ver"] = stanje["ver"]
+        st.session_state["ur_stanje"] = stanje
+    osnova, ed_key = stanje["vrstice"], f"nar_ur_{stanje['ver']}"
+
+    iz_oznake = {_oznaka_artikla(a): a for a in _artikli_cenika(cenik)}
+    polja = {"Stranka": "stranka", "Količina": "kolicina", "Opomba": "opomba", "Artikel": "art", "🗑": "brisi"}
 
     def shrani():
-        sp = _spremembe_iz_urejevalnika(urejene, st.session_state.get(ed_key))
-        if sp:
-            ok, sporocilo = _popravi_vrstice(kljuc, sp)
-            if not ok:
-                st.session_state["nar_sporocilo"] = (ok, sporocilo)
-            st.session_state["nar_ur_ver"] = ver + 1
+        s, sp = st.session_state["ur_stanje"], {}
+        for i, r in st.session_state[ed_key].get("edited_rows", {}).items():
+            v = s["vrstice"][int(i)]
+            for stolpec, vr in r.items():
+                if stolpec in polja and s["narejeno"].get((v["id"], stolpec)) != (vr,):
+                    if stolpec == "Artikel":
+                        vr = iz_oznake.get(vr)
+                        if not vr:
+                            continue
+                    sp.setdefault(v["id"], {})[polja[stolpec]] = vr
+        if not sp:
+            return
+        ok, sporocilo = _popravi_vrstice(kljuc, sp)
+        if not ok:
+            st.session_state["nar_sporocilo"] = (ok, sporocilo)
+            return
+        for i, r in st.session_state[ed_key]["edited_rows"].items():
+            for stolpec, vr in r.items():
+                s["narejeno"][(s["vrstice"][int(i)]["id"], stolpec)] = (vr,)
+        for id_, x in sp.items():
+            if id_ in s["pricakovano"]:
+                k, o, *ostalo = s["pricakovano"][id_]
+                s["pricakovano"][id_] = (round(float(x["kolicina"] or 0), 3) if "kolicina" in x else k,
+                                         (x["opomba"] or "") if "opomba" in x else o, *ostalo)
 
-    imena = sorted({s["naziv"] for s in _load_stranke()} | {v["stranka"] for v in urejene}, key=str.lower)
-    st.data_editor(df, key=ed_key, on_change=shrani, hide_index=True, use_container_width=True,
-                   disabled=["Artikel", "EM"], column_config={
-                       "Stranka":  st.column_config.SelectboxColumn(options=imena, required=True),
-                       "Artikel":  st.column_config.TextColumn(width="large"),
-                       "Količina": st.column_config.NumberColumn(min_value=0.0, format="%g"),
-                       "🗑":       st.column_config.CheckboxColumn(width="small", help="Izbriši vrstico"),
-                   })
-    st.caption("Popravki se shranijo sproti. Količina 0 ali 🗑 izbriše vrstico.")
+    df = pd.DataFrame([{
+        "🗑": False, "Stranka": v["stranka"], "Artikel": _oznaka_artikla({**v, "sifra": v["art_id"]}), "Količina": float(v["kolicina"]),
+        "EM": v["enota"], "Opomba": v.get("opomba", ""),
+    } for v in osnova])
+    imena = sorted({s["naziv"] for s in _load_stranke()} | {v["stranka"] for v in osnova}, key=str.lower)
+    st.caption("Klikni celico in začni tipkati: stranka, artikel (naziv ali šifra), količina, opomba. Kljukica pod 🗑 izbriše vrstico. Shrani se sproti.")
+    st.data_editor(df, key=ed_key, on_change=shrani, hide_index=True, use_container_width=True, disabled=["EM"], column_config={
+        "🗑":       st.column_config.CheckboxColumn("🗑", width="small", help="Klikni za brisanje vrstice"),
+        "Stranka":  st.column_config.SelectboxColumn(options=imena, required=True),
+        "Artikel":  st.column_config.SelectboxColumn(options=sorted(set(iz_oznake) | set(df["Artikel"])), required=True, width="large"),
+        "Količina": st.column_config.NumberColumn(min_value=0.0, format="%g"),
+        "EM":       st.column_config.TextColumn(width="small"),
+    })
+
+
+def _oznaka_kljuca(kljuc: str) -> str:
+    return _fmt_datum(kljuc) if len(kljuc) == 10 else kljuc
+
+
+def _preveri_narocilo(kljuc: str, vrstice: list, cenik: dict) -> list:
+    """Opozorila pred zaključkom: nenavadne količine, artikli zunaj cenika, redne stranke brez naročila."""
+    from datetime import timedelta
+    zg, opozorila = _kaj_narocajo(izpusti=kljuc), []
+    v_ceniku = {_art_id(a) for a in _artikli_cenika(cenik)}
+    for v in vrstice:
+        opis = f"{v['stranka']}: {v['naziv_slo']} — {_fmt_kol(v['kolicina'])} {v['enota']}"
+        if v_ceniku and v["art_id"] not in v_ceniku:
+            opozorila.append(f"{opis}: artikla ni v veljavnem ceniku")
+        prejsnje = [k[v["enota"]] for k in zg.get(v["stranka"], {}).get(v["art_id"], {}).get("po_dnevih", {}).values() if v["enota"] in k]
+        if len(prejsnje) >= 2 and float(v["kolicina"]) >= 3 * max(prejsnje):
+            opozorila.append(f"{opis}: do zdaj največ {_fmt_kol(max(prejsnje))} {v['enota']}")
+    if len(kljuc) == 10:
+        od = (datetime.strptime(kljuc, "%Y-%m-%d") - timedelta(days=30)).strftime("%Y-%m-%d")
+        danes = {v["stranka"] for v in vrstice}
+        redne = [s for s, arts in zg.items() if s not in danes
+                 and len({d for z in arts.values() for d in z["po_dnevih"] if od <= d < kljuc}) >= 3]
+        if redne:
+            opozorila.append("Redne stranke brez naročila: " + ", ".join(sorted(redne, key=str.lower)))
+    return opozorila
 
 
 # ─── Stranke ──────────────────────────────────────────────────────────────────
@@ -2398,8 +2781,9 @@ def _znacilnosti(naziv: str) -> dict:
     }
 
 
-def _ujemanja_artikla(naziv: str, artikli: list, n: int = 5) -> list:
-    """[(ocena 0–100, artikel)] — vrsta mora biti enaka, ostalo znižuje oceno."""
+def _ujemanja_artikla(naziv: str, artikli: list, n: int = 5, prosto: bool = False) -> list:
+    """[(ocena 0–100, artikel)] — vrsta mora biti enaka, ostalo znižuje oceno.
+    prosto=True (sporočilo stranke): kar ni napisano, ne znižuje ocene."""
     import math
     vrste = {_vrsta(a) for a in artikli} - {""}
     vrsta = _vrsta_naziva(naziv, vrste)
@@ -2416,7 +2800,7 @@ def _ujemanja_artikla(naziv: str, artikli: list, n: int = 5) -> list:
         ocena -= 6 if lasten_file else 25 * min(len(manjka), 2)
         # Pripravljena jed ali drobovina ni nadomestek za surovino
         ocena -= 40 if manjka & {"omaki", "črnilu", "savor", "namaz", "vicentinsko", "jetra", "ikre", "lička", "polnjen"} else 0
-        if z["stanje"] != k["stanje"]:
+        if z["stanje"] != k["stanje"] and not (prosto and z["stanje"] == "sveže" and "svež" not in naziv.lower()):
             ocena -= 12 if {z["stanje"], k["stanje"]} == {"zamrznjeno", "odtaljeno"} else 25
         if vrsta in ("LIGNJI", "SIPA", "TOTANI") and z["ociscen"] != k["ociscen"]:
             ocena -= 20
@@ -2548,8 +2932,9 @@ def _shrani_dobavnico(stranka: str, ime: str, odtis: str, datum: str, vrstice: l
     _spremeni_dobavnice(sprememba)
 
 
-def _kaj_narocajo(dni: int = 180) -> dict:
-    """{stranka: {art_id: {"krat", "zadnjic", "kolicine": {enota: vsota}}}} iz naročil in uvoženih dobavnic."""
+def _kaj_narocajo(dni: int = 180, izpusti: str = "") -> dict:
+    """{stranka: {art_id: {"krat", "zadnjic", "kolicine": {enota: vsota}, "po_dnevih": {dan: {enota: kol}}}}}
+    iz naročil in uvoženih dobavnic. izpusti = dan naročila, ki se ne šteje."""
     from datetime import timedelta
     od = (datetime.strptime(_danes(), "%Y-%m-%d") - timedelta(days=dni)).strftime("%Y-%m-%d")
     zg: dict = {}
@@ -2557,11 +2942,12 @@ def _kaj_narocajo(dni: int = 180) -> dict:
     def dodaj(stranka, dan, art_id, kolicina, enota):
         if not art_id or dan < od:
             return
-        z = zg.setdefault(stranka, {}).setdefault(art_id, {"dnevi": set(), "kolicine": {}})
-        z["dnevi"].add(dan)
+        z = zg.setdefault(stranka, {}).setdefault(art_id, {"po_dnevih": {}, "kolicine": {}})
+        d = z["po_dnevih"].setdefault(dan, {})
+        d[enota] = round(d.get(enota, 0) + float(kolicina or 0), 3)
         z["kolicine"][enota] = round(z["kolicine"].get(enota, 0) + float(kolicina or 0), 3)
     for dan, n in _beri_json(NAROCILA_FILE, {}).items():
-        if len(dan) == 10:
+        if len(dan) == 10 and dan != izpusti:
             for v in n.get("vrstice", []):
                 dodaj(v["stranka"], dan, v["art_id"], v["kolicina"], v["enota"])
     for d in _load_dobavnice()["dokumenti"]:
@@ -2569,8 +2955,7 @@ def _kaj_narocajo(dni: int = 180) -> dict:
             dodaj(d["stranka"], v.get("datum") or d["datum"], v["art_id"], v["kolicina"], v["enota"])
     for arts in zg.values():
         for z in arts.values():
-            dnevi = z.pop("dnevi")
-            z.update(krat=len(dnevi), zadnjic=max(dnevi))
+            z.update(krat=len(z["po_dnevih"]), zadnjic=max(z["po_dnevih"]))
     return zg
 
 
