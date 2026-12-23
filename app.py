@@ -106,7 +106,7 @@ if st.session_state["aktiven_modul"] is None:
 
     # ── Modul 2: Ceniki ──────────────────────────────────────────────────────
     with c2:
-        if st.button("💲\n\n**Ceniki in naročila**\n\nAlemar → HoReCa → naročila strank", use_container_width=True, key="btn_ceniki"):
+        if st.button("💲\n\n**Ceniki in naročila**\n\nAlemar cenik → naročila → ponudbe", use_container_width=True, key="btn_ceniki"):
             st.session_state["aktiven_modul"] = "ceniki"
             st.rerun()
         st.markdown('<div class="trigger-man">📄 Trigger: upload PDF cenika</div>', unsafe_allow_html=True)
