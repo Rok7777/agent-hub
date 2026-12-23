@@ -3530,14 +3530,6 @@ def _preveri_narocilo(kljuc: str, vrstice: list, cenik: dict) -> list:
 
 # ─── Stranke ──────────────────────────────────────────────────────────────────
 
-def _verjetno_kupec(naziv: str, dejavnost: str) -> bool:
-    """Gostinstvo, hoteli, ribarnice, ribiči in trgovci z ribami: po šifri dejavnosti ali nazivu."""
-    import re
-    return bool(re.match(r"\s*(5[56]\.|47\.2|46\.38|10\.2|03\.)", dejavnost) or re.search(
-        r"gosti|restav|hotel|ribar|ribič|ribog|pizz|bistro|okrep|osteria|trattor|ristor|cater|menza|\bbar\b|kavarn|fish|pesc|"
-        r"kulinar|pivnic|oštar|konoba|turist|kmetij|domačij|penzion|resort|casino|\bkamp\b|marina|kuhinj|potujoča|\bhit\b|\brib", naziv, re.I))
-
-
 def _stranke_iz_datoteke(vsebina: bytes, ime: str) -> list:
     """Prebere stranke iz Excela ali CSV. Išče stolpec z nazivom, sicer vzame prvi stolpec."""
     import pandas as pd, io
@@ -3561,17 +3553,19 @@ def _stranke_iz_datoteke(vsebina: bytes, ime: str) -> list:
     if s_naziv is None:
         s_naziv = df.columns[0]
     s_kraj, s_tel = najdi("kraj", "kraj pošte", "mesto"), najdi("telefon", "tel", "gsm", "mobitel")
-    s_dej, s_upo = najdi("šifra dejavnosti"), najdi("uporaba")
     df = df.fillna("")
     stranke, videni = [], set()
     for _, r in df.iterrows():
         naziv = " ".join(str(r[s_naziv]).split())
-        if not naziv or naziv.lower() in videni or naziv.lower() in {m.lower() for m in _POSLOVALNICE} or (s_upo is not None and str(r[s_upo]).strip().upper() == "N"):
+        if not naziv or naziv.lower() in videni:
             continue
         videni.add(naziv.lower())
-        stranke.append({"naziv": naziv, "kraj": " ".join(str(r[s_kraj]).split()) if s_kraj is not None else "",
-                        "telefon": r[s_tel] if s_tel is not None else "",
-                        "kupec": _verjetno_kupec(naziv, str(r[s_dej]) if s_dej is not None else "")})
+        kraj = " ".join(str(r[s_kraj]).split()) if s_kraj is not None else ""
+        tel  = str(r[s_tel]).strip() if s_tel is not None else ""
+        # Matična stranka pride v bazo kot poslovalnice
+        matica = next((m for m in _POSLOVALNICE if m.lower() == naziv.lower()), None)
+        for n in [f"{matica} ({p})" for p in _POSLOVALNICE[matica]] if matica else [naziv]:
+            stranke.append({"naziv": n, "kraj": kraj, "telefon": tel})
     return stranke
 
 
@@ -3579,14 +3573,7 @@ def _render_stranke():
     import pandas as pd
     stranke = _load_stranke()
     ver = st.session_state.get("str_ver", 0)
-    sif = _load_sifranti()
-    k1, k2 = st.columns([4, 1.3], vertical_alignment="center")
-    k1.caption(f"{len(stranke)} strank. Novo dodaš v zadnjo prazno vrstico, nato shrani. Nove iz Minimaxa se dodajo same enkrat na dan."
-               + (f" Zadnjič prebrano {sif['osvezeno']}." if sif["osvezeno"] else "") + (f" Napaka pri branju Minimaxa: {sif['napaka']}" if sif["napaka"] else ""))
-    if k2.button("🔄 Osveži iz Minimaxa", key="str_osvezi", use_container_width=True):
-        _osvezi_iz_minimaxa(vsili=True)
-        st.session_state["str_ver"] = ver + 1
-        st.rerun()
+    st.caption(f"{len(stranke)} strank. Novo dodaš v zadnjo prazno vrstico, nato shrani.")
     df = pd.DataFrame(stranke, columns=["naziv", "kraj", "telefon", "opomba"]).astype(str)
     novo = st.data_editor(df, num_rows="dynamic", hide_index=True, use_container_width=True, key=f"str_ed_{ver}",
                           column_config={"naziv": "Naziv", "kraj": "Kraj", "telefon": "Telefon", "opomba": "Opomba"})
@@ -3595,7 +3582,7 @@ def _render_stranke():
         st.session_state["str_ver"] = ver + 1
         st.rerun()
     with st.expander("📥 Uvozi stranke iz Excela ali CSV"):
-        st.caption("Izvoz strank iz Minimaxa ali tabela s stolpcem »Naziv«. Obstoječe stranke ostanejo.")
+        st.caption("Izvoz strank iz Minimaxa ali tabela s stolpcem »Naziv« (neobvezno »Kraj« in »Telefon«).")
         f = st.file_uploader("Datoteka", type=["xlsx", "csv"], key=f"str_up_{ver}", label_visibility="collapsed")
         if f is not None:
             try:
@@ -3603,30 +3590,36 @@ def _render_stranke():
             except Exception as e:
                 st.error(f"Datoteke ni mogoče prebrati: {e}")
                 return
-            obst = {s["naziv"].lower() for s in stranke}
-            novi = sorted([u for u in uvoz if u["naziv"].lower() not in obst], key=lambda u: (not u["kupec"], u["naziv"].lower()))
-            if not novi:
-                st.info(f"Vseh {len(uvoz)} strank je že v bazi.")
+            obst  = {s["naziv"].lower() for s in stranke}
+            novi  = [u for u in uvoz if u["naziv"].lower() not in obst]
+            manjka = [s["naziv"] for s in stranke if s["naziv"].lower() not in {u["naziv"].lower() for u in uvoz}]
+            if not uvoz:
+                st.warning("V datoteki ni strank.")
                 return
-            st.write(f"Novih: {len(novi)}. Označene ({sum(u['kupec'] for u in novi)}) so po dejavnosti ali nazivu gostinstvo, hoteli in ribarnice. "
-                     "Popravi kljukice; neoznačenih ne uvozi, dodaš jih lahko kadarkoli pozneje.")
-            vse = st.toggle("Označi vse", key=f"str_vse_{ver}")
-            izbor = st.data_editor(pd.DataFrame([{"Uvozi": vse or u["kupec"], "Naziv": u["naziv"], "Kraj": u["kraj"]} for u in novi]),
-                                   hide_index=True, use_container_width=True, disabled=["Naziv", "Kraj"], key=f"str_izbor_{ver}_{vse}",
-                                   column_config={"Uvozi": st.column_config.CheckboxColumn(width="small"),
-                                                  "Naziv": st.column_config.TextColumn(width="large")})
-            izbrani = [{k: v for k, v in u.items() if k != "kupec"} for u, da in zip(novi, izbor["Uvozi"]) if da]
-            if izbrani and st.button(f"Dodaj izbrane ({len(izbrani)})", type="primary", key="str_uvozi"):
-                _save_stranke(stranke + izbrani)
+            st.write(f"V datoteki: {len(uvoz)}. Novih: {len(novi)}. V bazi, a ne v datoteki: {len(manjka)}.")
+            g1, g2 = st.columns(2)
+            if g1.button(f"Zamenjaj bazo s tem seznamom ({len(uvoz)})", type="primary", key="str_zamenjaj", use_container_width=True,
+                         help="V bazi ostanejo samo stranke iz datoteke. Vpisani telefoni in opombe se ohranijo, naročila in dobavnice tudi."):
+                _pisi_json(STRANKE_FILE + ".pred_zamenjavo", stranke)
+                _save_stranke(_zdruzi_stranke(uvoz, stranke))
                 st.session_state["str_ver"] = ver + 1
                 st.rerun()
+            if novi and g2.button(f"Samo dodaj nove ({len(novi)})", key="str_uvozi", use_container_width=True):
+                _save_stranke(stranke + novi)
+                st.session_state["str_ver"] = ver + 1
+                st.rerun()
+            if manjka:
+                st.caption("Ob zamenjavi se odstranijo: " + ", ".join(manjka[:15]) + (" …" if len(manjka) > 15 else ""))
 
 
-# ─── Stranke iz Minimaxa ──────────────────────────────────────────────────────
-# Enkrat na dan se iz Minimaxa preberejo stranke (samo branje) in nove dodajo v bazo.
+def _zdruzi_stranke(uvoz: list, stare: list) -> list:
+    """Seznam iz datoteke; kjer v njej podatka ni, ostane že vpisani telefon, kraj ali opomba."""
+    prej = {s["naziv"].lower(): s for s in stare}
+    return [{p: u.get(p) or prej.get(u["naziv"].lower(), {}).get(p, "") for p in ("naziv", "kraj", "telefon", "opomba")} for u in uvoz]
+
 
 def _load_sifranti() -> dict:
-    return {"stranke_znane": [], "osvezeno": "", "poskus": "", "napaka": "", **_beri_json(SIFRANTI_FILE, {})}
+    return {"poslovalnice": [], **_beri_json(SIFRANTI_FILE, {})}
 
 
 def _spremeni_sifrante(sprememba):
@@ -3634,59 +3627,6 @@ def _spremeni_sifrante(sprememba):
         d = _load_sifranti()
         sprememba(d)
         _pisi_json(SIFRANTI_FILE, d)
-
-
-def _minimax_vse(cli, pot: str) -> list:
-    """Vse strani seznama iz Minimaxa."""
-    vse, stran = [], 1
-    while stran <= 100:
-        d = cli._get(pot, params={"CurrentPage": stran, "PageSize": 500})
-        vrstice = d if isinstance(d, list) else d.get("Rows") or []
-        vse += vrstice
-        if isinstance(d, list) or not vrstice or len(vse) >= int(d.get("TotalRows") or 0):
-            break
-        stran += 1
-    return vse
-
-
-def _dodaj_stranke_minimax(vrstice: list) -> int:
-    """V bazo doda stranke, ki jih še ni bilo. Kar si iz baze izbrisal, se ne vrne."""
-    znane = set(_load_sifranti()["stranke_znane"])
-    v_bazi = {s["naziv"].lower() for s in _load_stranke()}
-    nove, videne = [], []
-    for r in vrstice:
-        naziv = " ".join(str(r.get("Name") or "").split())
-        if not naziv or str(r.get("Usage") or "D").upper() == "N":
-            continue
-        videne.append(naziv.lower())
-        if naziv.lower() not in znane and naziv.lower() not in v_bazi:
-            v_bazi.add(naziv.lower())
-            nove.append({"naziv": naziv, "kraj": r.get("City") or ""})
-    if nove:
-        _save_stranke(_load_stranke() + nove)
-    _spremeni_sifrante(lambda d: d.update(stranke_znane=sorted(set(d["stranke_znane"]) | set(videne))))
-    return len(nove)
-
-
-def _osvezi_iz_minimaxa(vsili: bool = False):
-    """Enkrat na dan; po napaki znova čez eno uro ali ob kliku. Napaka ne ustavi dela."""
-    s = _load_sifranti()
-    if not vsili and (s["osvezeno"][:10] == _danes() or s["poskus"][:13] == _zdaj()[:13]):
-        return
-    _spremeni_sifrante(lambda d: d.update(poskus=_zdaj()))
-    try:
-        from config import get_client
-        cli = get_client()
-        if not (cli.username and cli.password and cli.client_id):
-            raise RuntimeError("Dostop do Minimaxa ni nastavljen.")
-        with st.spinner("Berem stranke iz Minimaxa …"):
-            stranke = _minimax_vse(cli, "/customers")
-        if not stranke:
-            raise RuntimeError("Minimax ni vrnil strank.")
-        _dodaj_stranke_minimax(stranke)
-        _spremeni_sifrante(lambda d: d.update(osvezeno=_zdaj(), napaka=""))
-    except Exception as e:
-        _spremeni_sifrante(lambda d, n=f"{type(e).__name__}: {str(e)[:200]}": d.update(napaka=n))
 
 
 # ─── Dobavnice strank ─────────────────────────────────────────────────────────
@@ -4294,7 +4234,6 @@ def render():
             for art in cenik.get("artikli", []):
                 art["podsklop"] = _dolocii_podsklop(art)
                 _dopolni_sifro(art)
-    _osvezi_iz_minimaxa()
     _uredi_poslovalnice()
 
     veljavni = _veljavni_cenik(teden, tedni)
