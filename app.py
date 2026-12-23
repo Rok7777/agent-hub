@@ -18,6 +18,15 @@ st.set_page_config(
 )
 
 # ══════════════════════════════════════════════════════════════════════════════
+# POGLED ZA ALEMAR — samo branje, svoj žeton (ALEMAR_ZETON), brez dostopa do modulov
+# ══════════════════════════════════════════════════════════════════════════════
+
+if "alemar" in st.query_params:
+    from tab_ceniki import render_alemar
+    render_alemar(st.query_params.get("alemar", ""))
+    st.stop()
+
+# ══════════════════════════════════════════════════════════════════════════════
 # GESLO ZAŠČITA
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -97,7 +106,7 @@ if st.session_state["aktiven_modul"] is None:
 
     # ── Modul 2: Ceniki ──────────────────────────────────────────────────────
     with c2:
-        if st.button("💲\n\n**Ceniki**\n\nDobavitelji → HIT / HoReCa / Ostali", use_container_width=True, key="btn_ceniki"):
+        if st.button("💲\n\n**Ceniki in naročila**\n\nAlemar → HoReCa → naročila strank", use_container_width=True, key="btn_ceniki"):
             st.session_state["aktiven_modul"] = "ceniki"
             st.rerun()
         st.markdown('<div class="trigger-man">📄 Trigger: upload PDF cenika</div>', unsafe_allow_html=True)
@@ -162,7 +171,7 @@ else:
         "loti":       "📦 Loti — dodelitev serij",
         "temeljnice": "💰 Temeljnice — dnevni izkupiček",
         "prejem":     "📥 Prejem blaga",
-        "ceniki":     "💲 Ceniki",
+        "ceniki":     "💲 Ceniki in naročila",
     }
 
     col_back, col_title = st.columns([1, 8])
